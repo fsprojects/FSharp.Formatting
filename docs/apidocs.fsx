@@ -271,8 +271,8 @@ signature, shows a "+N other overloads" count, and links to a page generated for
 `fsharp-quotations-fsharpexpr-call-overloads.html` for the two `Expr.Call` signatures — which
 lists every overload in full, with its parameters, return value and documentation.
 
-![Before: each overload rendered as a separate entry](img/apidocs-overloads-before.svg)
-![After: overloads grouped into one entry, with "+N other overloads"](img/apidocs-overloads-after.svg)
+![Before: each overload rendered as a separate entry](img/apidocs-overloads-before.png)
+![After: overloads grouped into one entry, with "+N other overloads"](img/apidocs-overloads-after.png)
 
 Anchors work as follows:
 
