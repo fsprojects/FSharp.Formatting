@@ -3,6 +3,7 @@
 module internal FSharp.Formatting.ApiDocs.Categorise
 
 open System
+open System.Collections.Generic
 
 /// Returns entities/members sorted by CategoryIndex then category name, with excluded items removed
 let private getSortedCategories xs exclude category categoryIndex =
@@ -110,6 +111,77 @@ let entities (nsIndex: int, ns: ApiDocNamespace, suppress) =
         ]
 
     allByCategory
+
+/// Returns the overload groups (more than one member) of an entity, with excluded and obsolete
+/// members removed, matching what the entity page shows.
+let overloadGroupsForEntity (entity: ApiDocEntity) =
+    entity.AllMembers
+    |> List.filter (fun m -> not m.Exclude && not m.IsObsolete)
+    |> ApiDocMemberGroup.Group
+    |> List.filter (fun g -> g.IsOverloadGroup)
+
+/// The key identifying an overload group of an entity in the overload-page name map.
+let overloadGroupKey (entityUrlBaseName: string) (group: ApiDocMemberGroup) =
+    sprintf "%s|%A|%s" entityUrlBaseName group.Kind group.Name
+
+/// Recursively collects an entity and all its nested entities
+let private collectAllEntities (entity: ApiDocEntity) =
+    let rec collect (e: ApiDocEntity) =
+        [ yield e; yield! e.NestedEntities |> List.collect collect ]
+
+    collect entity
+
+/// Maps every overload group in the model to the URL base name of the page generated for it.
+/// The default name (<see cref="P:ApiDocMemberGroup.DefaultUrlBaseName"/>) is used unless it
+/// collides with the index page, a namespace page, an entity page, or another overload page,
+/// in which case a numeric suffix is appended. All renderers and the search index resolve
+/// overload-page URLs through this map so they agree on the name.
+let overloadPageBaseNames (model: ApiDocModel) =
+    let entities =
+        [
+            for ns in model.Collection.Namespaces do
+                for e in ns.Entities do
+                    yield! collectAllEntities e
+        ]
+
+    let reserved = HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    reserved.Add("index") |> ignore
+
+    for ns in model.Collection.Namespaces do
+        reserved.Add(ns.UrlBaseName) |> ignore
+
+    for e in entities do
+        reserved.Add(e.UrlBaseName) |> ignore
+
+    let result = Dictionary<string, string>()
+
+    for e in entities do
+        for group in overloadGroupsForEntity e do
+            let baseName = group.DefaultUrlBaseName(e.UrlBaseName)
+
+            let mutable resolved = baseName
+            let mutable suffix = 2
+
+            while reserved.Contains(resolved) do
+                resolved <- sprintf "%s-%d" baseName suffix
+                suffix <- suffix + 1
+
+            reserved.Add(resolved) |> ignore
+            result.[overloadGroupKey e.UrlBaseName group] <- resolved
+
+    result
+
+/// Resolves the URL base name of the page generated for an overload group, falling back to the
+/// group's default name when it is not in the model's map (e.g. an inherited-member group whose
+/// declaring entity is not part of the model).
+let resolvedOverloadBaseName
+    (pageBaseNames: IDictionary<string, string>)
+    (entityUrlBaseName: string)
+    (group: ApiDocMemberGroup)
+    =
+    match pageBaseNames.TryGetValue(overloadGroupKey entityUrlBaseName group) with
+    | true, baseName -> baseName
+    | false, _ -> group.DefaultUrlBaseName(entityUrlBaseName)
 
 /// Returns the category groups for every namespace in the model, skipping empty namespaces
 let model (apiDocModel: ApiDocModel) =
