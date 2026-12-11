@@ -35,8 +35,12 @@ let searchIndexEntriesForModelWithRoot (root: string) (model: ApiDocModel) =
             GeneratorOutput = model
         }
 
-    /// Builds a single search entry for a member under the given enclosing entity name
-    let doMember enclName (memb: ApiDocMember) =
+    let overloadPageBaseNames = Categorise.overloadPageBaseNames model
+
+    /// Builds a single search entry for a member under the given enclosing entity name.
+    /// Overloaded members link to their anchor on the generated overload-group page;
+    /// other members link to their anchor on the entity page, as before.
+    let doMember enclName (uri: string) (memb: ApiDocMember) =
         let cnt =
             [
                 yield enclName + "." + memb.Name
@@ -49,12 +53,33 @@ let searchIndexEntriesForModelWithRoot (root: string) (model: ApiDocModel) =
             |> String.concat " \n"
 
         {
-            uri = memb.Url(root, model.Collection.CollectionName, model.Qualify, model.FileExtensions.InUrl)
+            uri = uri
             title = enclName + "." + memb.Name
             content = cnt
             ``type`` = ApiDocs
             headings = List.empty
         }
+
+    /// Maps each overloaded member to its URL on the overload-group page generated for its group
+    let overloadMemberUris (entity: ApiDocEntity) =
+        let uris = System.Collections.Generic.Dictionary<ApiDocMember, string>()
+
+        for group in Categorise.overloadGroupsForEntity entity do
+            let baseName = Categorise.resolvedOverloadBaseName overloadPageBaseNames entity.UrlBaseName group
+
+            let pageUrl =
+                ApiDocMemberGroup.GetUrl(
+                    baseName,
+                    root,
+                    model.Collection.CollectionName,
+                    model.Qualify,
+                    model.FileExtensions.InUrl
+                )
+
+            for (index, memb) in List.indexed group.Members do
+                uris.[memb] <- pageUrl + "#" + group.AnchorForIndex(index)
+
+        uris
 
     let refs =
         [|
@@ -106,8 +131,16 @@ let searchIndexEntriesForModelWithRoot (root: string) (model: ApiDocModel) =
                     headings = List.empty
                 }
 
+                let overloadUris = overloadMemberUris e
+
                 for memb in e.AllMembers do
-                    doMember e.Name memb
+                    let uri =
+                        match overloadUris.TryGetValue(memb) with
+                        | true, overloadUri -> overloadUri
+                        | false, _ ->
+                            memb.Url(root, model.Collection.CollectionName, model.Qualify, model.FileExtensions.InUrl)
+
+                    doMember e.Name uri memb
 
         |]
 

@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Added
+* Overloaded methods, constructors and functions are now shown as a single group on the entity page (with a "+N other overloads" count and a link to the group), instead of one entry per overload, and a page is generated for each group listing every overload in full, e.g. `reference/fsharp-quotations-fsharpexpr-call-overloads.html` for the two `Expr.Call` signatures. Each overload gets a unique anchor (`#Call`, `#Call-2`, ...) on both pages, while the group anchor (`#Call`) is kept on the entity page so existing links keep working. Search results for an overloaded member now link to its anchor on the group page. The model gained `ApiDocMemberGroup` and `ApiDocEntity.MemberGroups` for the same grouping. [#585](https://github.com/fsprojects/FSharp.Formatting/issues/585)
+
 ### Changed
 * Update FCS to 43.13.404 and FSharp.Core to 10.1.404. [#1379](https://github.com/fsprojects/FSharp.Formatting/pull/1379)
 

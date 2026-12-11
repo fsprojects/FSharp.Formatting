@@ -167,6 +167,99 @@ let ``ApiDocs links postfix FSharp.Core type constructors like list`` (format: O
     files.[(sprintf "test-seealso.%s" format.Extension)]
     |> shouldContainText "https://fsharp.github.io/fsharp-core-docs/reference/fsharp-collections-list-1"
 
+let private countOccurrences (needle: string) (text: string) =
+    let mutable count = 0
+    let mutable index = text.IndexOf(needle, StringComparison.Ordinal)
+
+    while index >= 0 do
+        count <- count + 1
+        index <- text.IndexOf(needle, index + needle.Length, StringComparison.Ordinal)
+
+    count
+
+[<Test>]
+let ``ApiDocs groups overloaded members in the model`` () =
+    // Issue #585: overloaded methods/constructors should be grouped together.
+    let library = testBin </> "TestLib3.dll" |> fullpath
+    let inputs = [ ApiDocInput.FromFile(library) ]
+
+    let model =
+        ApiDocs.GenerateModel(inputs, collectionName = "Collection", substitutions = substitutions, libDirs = [ root ])
+
+    let entity =
+        model.Collection.Namespaces
+        |> List.collect (fun ns -> ns.Entities)
+        |> List.find (fun e -> e.Name = "OverloadedCalculator")
+
+    let overloads = entity.MemberGroups |> List.filter (fun g -> g.IsOverloadGroup)
+
+    // Constructor display names arrive backtick-quoted from FCS ("``.ctor``").
+    overloads
+    |> List.map (fun g -> g.Name.Trim('`'))
+    |> shouldEqual [ ".ctor"; "Add"; "Create" ]
+
+    overloads |> List.forall (fun g -> g.Members.Length = 2) |> shouldEqual true
+
+    let single = entity.MemberGroups |> List.find (fun g -> g.Name = "Single")
+    single.IsOverloadGroup |> shouldEqual false
+    single.Members.Length |> shouldEqual 1
+
+[<Test>]
+[<TestCaseSource("formats")>]
+let ``ApiDocs shows overloads as a group and generates a page for them`` (format: OutputFormat) =
+    // Issue #585: the entity page shows an overload group as a single entry and a page is
+    // generated for the group listing every overload.
+    let library = testBin </> "TestLib3.dll" |> fullpath
+
+    let files = generateApiDocs [ library ] format false "TestLib3-overloads"
+
+    let entityFile = sprintf "fslib-overloadedcalculator.%s" format.Extension
+    let addPage = sprintf "fslib-overloadedcalculator-add-overloads.%s" format.Extension
+    let createPage = sprintf "fslib-overloadedcalculator-create-overloads.%s" format.Extension
+    let ctorPage = sprintf "fslib-overloadedcalculator-ctor-overloads.%s" format.Extension
+
+    files.ContainsKey(addPage) |> shouldEqual true
+    files.ContainsKey(createPage) |> shouldEqual true
+    files.ContainsKey(ctorPage) |> shouldEqual true
+
+    // A non-overloaded member gets no page of its own.
+    files.ContainsKey(sprintf "fslib-overloadedcalculator-single-overloads.%s" format.Extension)
+    |> shouldEqual false
+
+    let entityText = files.[entityFile]
+    let addPageText = files.[addPage]
+
+    // Every overload is documented on the group page, including per-overload parameters.
+    addPageText |> shouldContainText "Adds two integers"
+    addPageText |> shouldContainText "Adds three integers"
+    addPageText |> shouldContainText "The third integer"
+
+    match format with
+    | OutputFormat.Html ->
+        // The entity page links the group to its page and counts the other overload.
+        entityText |> shouldContainText "+1 other overload"
+
+        entityText
+        |> shouldContainText "fslib-overloadedcalculator-add-overloads.html#Add"
+
+        entityText
+        |> shouldContainText "fslib-overloadedcalculator-add-overloads.html#Add-2"
+        // The group anchor (kept for existing #Add links) appears once, and the second
+        // overload gets its own unique anchor instead of a duplicate #Add.
+        countOccurrences "id=\"Add\"" entityText |> shouldEqual 1
+        countOccurrences "id=\"Add-2\"" entityText |> shouldEqual 1
+        // The group page does the same for its own anchors.
+        countOccurrences "id=\"Add\"" addPageText |> shouldEqual 1
+        countOccurrences "id=\"Add-2\"" addPageText |> shouldEqual 1
+    | OutputFormat.Markdown ->
+        entityText |> shouldContainText "Add (2 overloads)"
+        entityText |> shouldContainText "View all 2 overloads"
+        entityText |> shouldContainText "fslib-overloadedcalculator-add-overloads#Add"
+        countOccurrences "<a name=\"Add\"></a>" entityText |> shouldEqual 1
+        countOccurrences "<a name=\"Add-2\"></a>" entityText |> shouldEqual 1
+        countOccurrences "<a name=\"Add\"></a>" addPageText |> shouldEqual 1
+        countOccurrences "<a name=\"Add-2\"></a>" addPageText |> shouldEqual 1
+
 [<Test>]
 [<TestCaseSource("formats")>]
 let ``ApiDocs excludes items`` (format: OutputFormat) =
