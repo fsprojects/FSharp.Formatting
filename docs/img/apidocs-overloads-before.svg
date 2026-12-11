@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="240" role="img" aria-labelledby="title desc">
+  <title id="title">Before: overloads as separate entries</title>
+  <desc id="desc">Placeholder screenshot. Before the change, each overloaded member is rendered as a separate entry on the type/module page.</desc>
+  <rect width="100%" height="100%" fill="#f3f4f6" rx="6"/>
+  <rect x="24" y="24" width="672" height="40" fill="#e5e7eb" rx="4"/>
+  <text x="40" y="48" font-family="system-ui,sans-serif" font-size="14" fill="#111827">Member.Overload (int)</text>
+  <rect x="24" y="80" width="672" height="40" fill="#e5e7eb" rx="4"/>
+  <text x="40" y="104" font-family="system-ui,sans-serif" font-size="14" fill="#111827">Member.Overload (string)</text>
+  <rect x="24" y="136" width="672" height="40" fill="#e5e7eb" rx="4"/>
+  <text x="40" y="160" font-family="system-ui,sans-serif" font-size="14" fill="#111827">Member.Overload (int, string)</text>
+  <text x="40" y="210" font-family="system-ui,sans-serif" font-size="12" fill="#6b7280">(generated placeholder — run fsdocs build for a real screenshot)</text>
+</svg>
