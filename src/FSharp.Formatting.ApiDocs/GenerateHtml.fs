@@ -451,12 +451,19 @@ type HtmlRender(model: ApiDocModel, ?menuTemplateFolder: string) =
 
         tr [] [
             td [ Class "fsdocs-member-usage" ] [
-                for (index, m) in List.indexed group.Members do
-                    let anchor = group.AnchorForIndex index
+                // Show the shared member name only once: the per-overload usage text is
+                // identical for overloads (e.g. instance members render as just
+                // `this.Add`, without arguments), so repeating it per overload made the
+                // grouped entry look like the ungrouped list it replaces. The differing
+                // per-overload details are in the description cell and on the overload page.
+                match group.Members with
+                | head :: _ ->
+                    let anchor = group.AnchorName
 
                     codeWithToolTip
-                        [ p [] [ a [ Id anchor ] [ a [ Href(pageUrl + "#" + anchor) ] [ embed m.UsageHtml ] ] ] ]
-                        (memberTooltip m)
+                        [ p [] [ a [ Id anchor ] [ a [ Href(pageUrl + "#" + anchor) ] [ embed head.UsageHtml ] ] ] ]
+                        (memberTooltip head)
+                | [] -> ()
 
                 span [ Class "fsdocs-overload-count" ] [
                     encode (
@@ -470,10 +477,16 @@ type HtmlRender(model: ApiDocModel, ?menuTemplateFolder: string) =
                 p [] [ a [ Href pageUrl; Class "fsdocs-overload-link" ] [ !!"All overloads" ] ]
             ]
             td [ Class "fsdocs-member-xmldoc" ] [
-                for m in group.Members do
+                for (index, m) in List.indexed group.Members do
                     let smry, dtls = memberSummaryAndDetails m
 
-                    div [ Class "fsdocs-overload" ] [
+                    div [
+                        yield Class "fsdocs-overload"
+                        // Preserve the unique anchor of each non-first overload without
+                        // repeating its (identical) usage text in the member cell.
+                        if index > 0 then
+                            yield Id(group.AnchorForIndex index)
+                    ] [
                         if List.isEmpty dtls then
                             smry
                         elif String.IsNullOrWhiteSpace(m.Comment.Summary.HtmlText) then

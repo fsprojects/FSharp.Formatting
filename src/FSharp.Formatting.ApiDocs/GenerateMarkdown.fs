@@ -79,7 +79,7 @@ type MarkdownRender(model: ApiDocModel, ?menuTemplateFolder: string) =
         else
             sprintf "%s.%s" entityName group.Name
 
-    let renderMemberContent (anchor: string option) (m: ApiDocMember) =
+    let renderMemberContent (showHeading: bool) (anchor: string option) (m: ApiDocMember) =
         [
             for _single in [ () ] do
                 // HTML anchor so existing per-member links (#Name) continue to work.
@@ -88,8 +88,12 @@ type MarkdownRender(model: ApiDocModel, ?menuTemplateFolder: string) =
                 | None -> ()
                 | Some anchor -> p [ !!(sprintf "<a name=\"%s\"></a>" (urlEncode anchor)) ]
 
-                // Member heading containing the full usage signature
-                ``####`` [ embed m.UsageHtml ]
+                // Member heading containing the full usage signature. Suppressed for an
+                // overload group on the entity page, where the group heading already
+                // names the member and the per-overload usage text would repeat it
+                // identically (e.g. `this.Add` for every overload).
+                if showHeading then
+                    ``####`` [ embed m.UsageHtml ]
 
                 let summary = m.Comment.Summary
 
@@ -212,10 +216,10 @@ type MarkdownRender(model: ApiDocModel, ?menuTemplateFolder: string) =
                             // The first overload's anchor is the group anchor emitted above.
                             let anchor = if index = 0 then None else Some(group.AnchorForIndex index)
 
-                            yield! renderMemberContent anchor m
+                            yield! renderMemberContent false anchor m
                     else
                         for m in group.Members do
-                            yield! renderMemberContent (Some m.Name) m
+                            yield! renderMemberContent true (Some m.Name) m
         ]
 
     let overloadContent (info: ApiDocEntityInfo) (group: ApiDocMemberGroup) =
@@ -233,7 +237,7 @@ type MarkdownRender(model: ApiDocModel, ?menuTemplateFolder: string) =
             p [ !!(sprintf "%d overloads" group.Members.Length) ]
 
             for (index, m) in List.indexed group.Members do
-                yield! renderMemberContent (Some(group.AnchorForIndex index)) m
+                yield! renderMemberContent true (Some(group.AnchorForIndex index)) m
         ]
 
     /// Renders a Markdown table listing the given entities (types and modules) with links and summaries.

@@ -239,22 +239,33 @@ let ``ApiDocs shows overloads as a group and generates a page for them`` (format
         // The entity page links the group to its page and counts the other overload.
         entityText |> shouldContainText "+1 other overload"
 
-        entityText
-        |> shouldContainText "fslib-overloadedcalculator-add-overloads.html#Add"
+        // The shared member name is shown once for the group, not once per overload:
+        // per-overload usage text (`this.Add`) is identical for every overload, so
+        // repeating it made the grouped entry indistinguishable from the ungrouped list.
+        countOccurrences "fslib-overloadedcalculator-add-overloads.html#Add\"" entityText
+        |> shouldEqual 1
 
         entityText
-        |> shouldContainText "fslib-overloadedcalculator-add-overloads.html#Add-2"
+        |> shouldNotContainText "fslib-overloadedcalculator-add-overloads.html#Add-2"
+
+        // Per-overload summaries are still listed on the entity page.
+        entityText |> shouldContainText "Adds two integers"
+        entityText |> shouldContainText "Adds three integers"
+
         // The group anchor (kept for existing #Add links) appears once, and the second
-        // overload gets its own unique anchor instead of a duplicate #Add.
+        // overload keeps its own unique anchor (on its description) instead of a
+        // duplicate #Add.
         countOccurrences "id=\"Add\"" entityText |> shouldEqual 1
         countOccurrences "id=\"Add-2\"" entityText |> shouldEqual 1
-        // The group page does the same for its own anchors.
+        // The group page does the same for its own anchors, linking to each overload.
         countOccurrences "id=\"Add\"" addPageText |> shouldEqual 1
         countOccurrences "id=\"Add-2\"" addPageText |> shouldEqual 1
     | OutputFormat.Markdown ->
         entityText |> shouldContainText "Add (2 overloads)"
         entityText |> shouldContainText "View all 2 overloads"
         entityText |> shouldContainText "fslib-overloadedcalculator-add-overloads#Add"
+        // No repeated per-overload usage heading (`this.Add`) on the entity page.
+        entityText |> shouldNotContainText "this.Add"
         countOccurrences "<a name=\"Add\"></a>" entityText |> shouldEqual 1
         countOccurrences "<a name=\"Add-2\"></a>" entityText |> shouldEqual 1
         countOccurrences "<a name=\"Add\"></a>" addPageText |> shouldEqual 1
