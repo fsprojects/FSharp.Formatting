@@ -278,6 +278,10 @@ Anchors work as follows:
   on both the entity page and the generated overload page, and search results for an overloaded
   member link directly to its anchor on the overload page.
 
+If overloads of the same member are assigned different `[category:]` tags, the whole overload
+group is shown in the earliest category so the entity page, overload page and search index stay
+consistent.
+
 This applies to both the HTML and Markdown API documentation output. Module values/functions,
 union cases, record fields and static parameters cannot be overloaded and are never grouped.
 *)

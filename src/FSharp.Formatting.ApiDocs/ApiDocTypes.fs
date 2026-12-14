@@ -692,15 +692,17 @@ type ApiDocMemberGroup(name: string, kind: ApiDocMemberKind, members: ApiDocMemb
     static member GetOutputFile(urlBaseName, collectionName, qualify, extension) =
         sprintf "reference/%s%s%s" (if qualify then collectionName + "/" else "") urlBaseName extension
 
+    static member private ExtendedTypeKeyOf(m: ApiDocMember) =
+        match m.Kind, m.ExtendedType with
+        | ApiDocMemberKind.TypeExtension, Some(ext, _) -> ext.XmlDocSig
+        | _ -> ""
+
     /// Identifies the extended type for a <see cref="F:ApiDocMemberKind.TypeExtension"/> group,
     /// or empty string for other kinds, so extension methods on different types never collide.
     member internal _.ExtendedTypeKey: string =
-        match kind, members with
-        | ApiDocMemberKind.TypeExtension, head :: _ ->
-            match head.ExtendedType with
-            | Some(ext, _) -> ext.XmlDocSig
-            | None -> ""
-        | _ -> ""
+        match members with
+        | head :: _ -> ApiDocMemberGroup.ExtendedTypeKeyOf head
+        | [] -> ""
 
     /// Groups members sharing a name and kind (and extended type for type extensions), preserving
     /// the order of first appearance and the order within each group. Kinds that cannot be
@@ -725,12 +727,7 @@ type ApiDocMemberGroup(name: string, kind: ApiDocMemberKind, members: ApiDocMemb
         |> List.iter (fun (index, m) ->
             let key =
                 if isOverloadableKind m.Kind then
-                    let extKey =
-                        match m.Kind, m.ExtendedType with
-                        | ApiDocMemberKind.TypeExtension, Some(ext, _) -> ext.XmlDocSig
-                        | _ -> ""
-
-                    sprintf "%A|%s|%s" m.Kind extKey m.Name
+                    sprintf "%A|%s|%s" m.Kind (ApiDocMemberGroup.ExtendedTypeKeyOf m) m.Name
                 else
                     sprintf "singleton|%d" index
 
