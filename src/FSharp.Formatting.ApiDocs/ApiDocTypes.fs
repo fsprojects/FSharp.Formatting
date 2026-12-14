@@ -88,7 +88,11 @@ module internal Utils =
         let trimmed = name.Trim()
 
         let normalized =
-            if trimmed.Length >= 3 && trimmed.StartsWith("(") && trimmed.EndsWith(")") then
+            if
+                trimmed.Length >= 3
+                && trimmed.StartsWith("(", StringComparison.Ordinal)
+                && trimmed.EndsWith(")", StringComparison.Ordinal)
+            then
                 let inner = trimmed.Substring(1, trimmed.Length - 2).Trim()
 
                 if String.IsNullOrWhiteSpace inner then
