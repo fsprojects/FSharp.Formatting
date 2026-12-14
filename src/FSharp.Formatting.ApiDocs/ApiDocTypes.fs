@@ -83,24 +83,38 @@ module internal Utils =
         && ty.TypeDefinition.XmlDocSig = "T:Microsoft.FSharp.Core.unit"
 
     /// Turns a member display name into a lowercase, filesystem-safe segment for
-    /// use in a generated overload-group page name, e.g. ".ctor" -> "ctor".
+    /// use in a generated overload-group page name, e.g. ".ctor" -> "ctor", "(+)" -> "op-addition".
     let sanitizeMemberNameForUrl (name: string) =
-        let replacements =
-            [ ".", "-"; "`", "-"; "<", "_"; ">", "_"; " ", "-"; "#", "-"; "'", "-"; "/", "-"; "\\", "-" ]
-            @ (Path.GetInvalidPathChars()
-               |> Seq.append (Path.GetInvalidFileNameChars())
-               |> Seq.map (fun inv -> (inv.ToString(), "-"))
-               |> Seq.toList)
+        let trimmed = name.Trim()
 
-        let sanitized =
-            replacements
-            |> List.fold (fun (s: string) (inv, repl) -> s.Replace(inv, repl)) name
-            |> fun s -> s.Trim('-')
+        let normalized =
+            if trimmed.Length >= 3 && trimmed.StartsWith("(") && trimmed.EndsWith(")") then
+                let inner = trimmed.Substring(1, trimmed.Length - 2).Trim()
+
+                if String.IsNullOrWhiteSpace inner then
+                    trimmed
+                else
+                    FSharp.Compiler.Syntax.PrettyNaming.CompileOpName inner
+            else
+                trimmed
+
+        let sb = System.Text.StringBuilder(normalized.Length)
+        let mutable prevDash = true
+
+        for ch in normalized do
+            if Char.IsLetterOrDigit ch then
+                sb.Append(Char.ToLowerInvariant ch) |> ignore
+                prevDash <- false
+            elif not prevDash then
+                sb.Append('-') |> ignore
+                prevDash <- true
+
+        let sanitized = sb.ToString().Trim('-')
 
         if String.IsNullOrWhiteSpace sanitized then
             "member"
         else
-            sanitized.ToLowerInvariant()
+            sanitized
 
     module List =
 
@@ -678,28 +692,31 @@ type ApiDocMemberGroup(name: string, kind: ApiDocMemberKind, members: ApiDocMemb
     static member GetOutputFile(urlBaseName, collectionName, qualify, extension) =
         sprintf "reference/%s%s%s" (if qualify then collectionName + "/" else "") urlBaseName extension
 
-    /// The URL of the page generated for this group, derived from its first member's entity URL base name
-    member x.Url(root, collectionName, qualify, extension) =
-        match members with
-        | head :: _ ->
-            ApiDocMemberGroup.GetUrl(x.DefaultUrlBaseName head.UrlBaseName, root, collectionName, qualify, extension)
-        | [] -> ""
+    /// Identifies the extended type for a <see cref="F:ApiDocMemberKind.TypeExtension"/> group,
+    /// or empty string for other kinds, so extension methods on different types never collide.
+    member internal _.ExtendedTypeKey: string =
+        match kind, members with
+        | ApiDocMemberKind.TypeExtension, head :: _ ->
+            match head.ExtendedType with
+            | Some(ext, _) -> ext.XmlDocSig
+            | None -> ""
+        | _ -> ""
 
-    /// Groups members sharing a name and kind, preserving the order of first appearance and the
-    /// order within each group. Kinds that cannot be overloaded (union cases, record fields,
-    /// static parameters, active patterns) are always left as singletons.
+    /// Groups members sharing a name and kind (and extended type for type extensions), preserving
+    /// the order of first appearance and the order within each group. Kinds that cannot be
+    /// overloaded (module values/functions, union cases, record fields, static parameters, active
+    /// patterns) are always left as singletons.
     static member Group(members: ApiDocMember list) : ApiDocMemberGroup list =
         let isOverloadableKind (kind: ApiDocMemberKind) =
             match kind with
             | ApiDocMemberKind.Constructor
             | ApiDocMemberKind.InstanceMember
             | ApiDocMemberKind.StaticMember
-            | ApiDocMemberKind.ValueOrFunction
             | ApiDocMemberKind.TypeExtension -> true
             | _ -> false
 
-        // Bucket overloadable members by (kind, name); kinds that cannot be overloaded get a
-        // key unique to their position, so they always stay singletons.
+        // Bucket overloadable members by (kind, extendedType, name); kinds that cannot be
+        // overloaded get a key unique to their position, so they always stay singletons.
         let order = ResizeArray<string>()
         let byKey = Dictionary<string, ResizeArray<ApiDocMember>>()
 
@@ -708,7 +725,12 @@ type ApiDocMemberGroup(name: string, kind: ApiDocMemberKind, members: ApiDocMemb
         |> List.iter (fun (index, m) ->
             let key =
                 if isOverloadableKind m.Kind then
-                    sprintf "%A|%s" m.Kind m.Name
+                    let extKey =
+                        match m.Kind, m.ExtendedType with
+                        | ApiDocMemberKind.TypeExtension, Some(ext, _) -> ext.XmlDocSig
+                        | _ -> ""
+
+                    sprintf "%A|%s|%s" m.Kind extKey m.Name
                 else
                     sprintf "singleton|%d" index
 
@@ -820,9 +842,13 @@ type ApiDocEntity
     member x.AllMembers: ApiDocMember list =
         List.concat [ ctors; inst; stat; cases; fields; statParams; vals; exts; pats ]
 
-    /// All members grouped by name and kind, so overloaded methods/constructors appear as one
+    /// Visible (non-excluded, non-obsolete) members grouped by name and kind, matching what the
+    /// generated entity pages show, so overloaded methods/constructors appear as one
     /// <see cref="T:ApiDocMemberGroup"/> (see <see cref="P:ApiDocMemberGroup.IsOverloadGroup"/>)
-    member x.MemberGroups: ApiDocMemberGroup list = ApiDocMemberGroup.Group x.AllMembers
+    member x.MemberGroups: ApiDocMemberGroup list =
+        x.AllMembers
+        |> List.filter (fun m -> not m.Exclude && not m.IsObsolete)
+        |> ApiDocMemberGroup.Group
 
     /// All interfaces of the type, formatted
     member x.AllInterfaces: (FSharpType * ApiDocHtml) list = allInterfaces

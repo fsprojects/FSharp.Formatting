@@ -218,25 +218,17 @@ type HtmlRender(model: ApiDocModel, ?menuTemplateFolder: string) =
     let overloadPageBaseNames = lazy (Categorise.overloadPageBaseNames model)
 
     let resolvedOverloadBaseName (entityUrlBaseName: string) (group: ApiDocMemberGroup) =
-        Categorise.resolvedOverloadBaseName overloadPageBaseNames.Value entityUrlBaseName group
+        Categorise.tryResolveOverloadBaseName overloadPageBaseNames.Value entityUrlBaseName group
+        |> Option.defaultWith (fun () -> group.DefaultUrlBaseName entityUrlBaseName)
 
-    let overloadPageUrl (group: ApiDocMemberGroup) =
-        match group.Members with
-        | head :: _ ->
-            ApiDocMemberGroup.GetUrl(
-                resolvedOverloadBaseName head.UrlBaseName group,
-                root,
-                collectionName,
-                qualify,
-                model.FileExtensions.InUrl
-            )
-        | [] -> ""
-
-    let overloadGroupTitle (entityName: string) (group: ApiDocMemberGroup) =
-        if group.Name.Trim('`') = ".ctor" then
-            sprintf "%s Constructor" entityName
-        else
-            sprintf "%s.%s" entityName group.Name
+    let tryOverloadPageUrl (group: ApiDocMemberGroup) =
+        Categorise.tryOverloadPageUrl
+            overloadPageBaseNames.Value
+            root
+            collectionName
+            qualify
+            model.FileExtensions.InUrl
+            group
 
     let memberTooltip (m: ApiDocMember) =
         [
@@ -447,23 +439,21 @@ type HtmlRender(model: ApiDocModel, ?menuTemplateFolder: string) =
         ]
 
     let renderOverloadGroupRow (group: ApiDocMemberGroup) =
-        let pageUrl = overloadPageUrl group
+        let pageUrl = tryOverloadPageUrl group
 
         tr [] [
             td [ Class "fsdocs-member-usage" ] [
-                // Show the shared member name only once: the per-overload usage text is
-                // identical for overloads (e.g. instance members render as just
-                // `this.Add`, without arguments), so repeating it per overload made the
-                // grouped entry look like the ungrouped list it replaces. The differing
-                // per-overload details are in the description cell and on the overload page.
-                match group.Members with
-                | head :: _ ->
-                    let anchor = group.AnchorName
+                for (index, m) in List.indexed group.Members do
+                    let anchor = group.AnchorForIndex index
+
+                    let href =
+                        match pageUrl with
+                        | Some url -> url + "#" + anchor
+                        | None -> "#" + anchor
 
                     codeWithToolTip
-                        [ p [] [ a [ Id anchor ] [ a [ Href(pageUrl + "#" + anchor) ] [ embed head.UsageHtml ] ] ] ]
-                        (memberTooltip head)
-                | [] -> ()
+                        [ p [] [ a [ Id anchor ] [ a [ Href href ] [ embed m.UsageHtml ] ] ] ]
+                        (memberTooltip m)
 
                 span [ Class "fsdocs-overload-count" ] [
                     encode (
@@ -474,19 +464,15 @@ type HtmlRender(model: ApiDocModel, ?menuTemplateFolder: string) =
                     )
                 ]
 
-                p [] [ a [ Href pageUrl; Class "fsdocs-overload-link" ] [ !!"All overloads" ] ]
+                match pageUrl with
+                | Some url -> p [] [ a [ Href url; Class "fsdocs-overload-link" ] [ !!"All overloads" ] ]
+                | None -> ()
             ]
             td [ Class "fsdocs-member-xmldoc" ] [
-                for (index, m) in List.indexed group.Members do
+                for m in group.Members do
                     let smry, dtls = memberSummaryAndDetails m
 
-                    div [
-                        yield Class "fsdocs-overload"
-                        // Preserve the unique anchor of each non-first overload without
-                        // repeating its (identical) usage text in the member cell.
-                        if index > 0 then
-                            yield Id(group.AnchorForIndex index)
-                    ] [
+                    div [ Class "fsdocs-overload" ] [
                         if List.isEmpty dtls then
                             smry
                         elif String.IsNullOrWhiteSpace(m.Comment.Summary.HtmlText) then
@@ -526,7 +512,7 @@ type HtmlRender(model: ApiDocModel, ?menuTemplateFolder: string) =
     let overloadContent (sections: SectionCollector) (info: ApiDocEntityInfo) (group: ApiDocMemberGroup) =
         let entity = info.Entity
         let baseName = resolvedOverloadBaseName entity.UrlBaseName group
-        let title = overloadGroupTitle entity.Name group
+        let title = Categorise.overloadGroupTitle entity.Name group
 
         [
             sections.Heading(2, baseName, title)
@@ -1139,7 +1125,8 @@ type HtmlRender(model: ApiDocModel, ?menuTemplateFolder: string) =
                     let content sections =
                         div [] (overloadContent sections info group)
 
-                    let pageTitle = sprintf "%s (%s)" (overloadGroupTitle info.Entity.Name group) collectionName
+                    let pageTitle =
+                        sprintf "%s (%s)" (Categorise.overloadGroupTitle info.Entity.Name group) collectionName
 
                     let toc = listOfNamespacesNav false (Some info.Namespace)
 

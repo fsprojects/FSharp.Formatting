@@ -196,13 +196,41 @@ let ``ApiDocs groups overloaded members in the model`` () =
     // Constructor display names arrive backtick-quoted from FCS ("``.ctor``").
     overloads
     |> List.map (fun g -> g.Name.Trim('`'))
-    |> shouldEqual [ ".ctor"; "Add"; "Create" ]
+    |> shouldEqual [ ".ctor"; "Add"; "Compute"; "Create"; "(+)" ]
 
     overloads |> List.forall (fun g -> g.Members.Length = 2) |> shouldEqual true
+
+    // Obsolete members are excluded from MemberGroups so the model agrees with rendered pages.
+    entity.MemberGroups
+    |> List.exists (fun g -> g.Name = "ObsoletePair")
+    |> shouldEqual false
 
     let single = entity.MemberGroups |> List.find (fun g -> g.Name = "Single")
     single.IsOverloadGroup |> shouldEqual false
     single.Members.Length |> shouldEqual 1
+
+    // Type extensions on different extended types (String vs Int32) with the same name must not merge.
+    let extModule =
+        model.Collection.Namespaces
+        |> List.collect (fun ns -> ns.Entities)
+        |> List.find (fun e -> e.Name = "OverloadExtensions")
+
+    let fooGroups = extModule.MemberGroups |> List.filter (fun g -> g.Name = "Foo")
+    fooGroups.Length |> shouldEqual 2
+    fooGroups |> List.forall (fun g -> not g.IsOverloadGroup) |> shouldEqual true
+
+let private renderedUsageText (text: string) =
+    System.Text.RegularExpressions.Regex.Replace(text.Replace("&#32;", " "), "<[^>]+>", "")
+
+[<Test>]
+[<TestCaseSource("formats")>]
+let ``ApiDocs renders instance member parameter lists in usage text`` (format: OutputFormat) =
+    let libraries = [ testBin </> "FsLib1.dll"; testBin </> "FsLib2.dll" ]
+    let files = generateApiDocs libraries format false "InstanceMemberArgs"
+    let page = renderedUsageText files.[sprintf "fslib-test_issue472_t.%s" format.Extension]
+    page |> shouldContainText "this.MultArg(arg1, arg2)"
+    page |> shouldContainText "this.MultArgTupled(arg)"
+    page |> shouldContainText "this.MultPartial(arg1) (arg2)"
 
 [<Test>]
 [<TestCaseSource("formats")>]
@@ -215,18 +243,24 @@ let ``ApiDocs shows overloads as a group and generates a page for them`` (format
 
     let entityFile = sprintf "fslib-overloadedcalculator.%s" format.Extension
     let addPage = sprintf "fslib-overloadedcalculator-add-overloads.%s" format.Extension
+    let computePage = sprintf "fslib-overloadedcalculator-compute-overloads.%s" format.Extension
     let createPage = sprintf "fslib-overloadedcalculator-create-overloads.%s" format.Extension
     let ctorPage = sprintf "fslib-overloadedcalculator-ctor-overloads.%s" format.Extension
+    let opPlusPage = sprintf "fslib-overloadedcalculator-op-addition-overloads.%s" format.Extension
 
     files.ContainsKey(addPage) |> shouldEqual true
+    files.ContainsKey(computePage) |> shouldEqual true
     files.ContainsKey(createPage) |> shouldEqual true
     files.ContainsKey(ctorPage) |> shouldEqual true
+    // Overloaded operator gets a clean URL segment (not "-(-+-)-").
+    files.ContainsKey(opPlusPage) |> shouldEqual true
 
     // A non-overloaded member gets no page of its own.
     files.ContainsKey(sprintf "fslib-overloadedcalculator-single-overloads.%s" format.Extension)
     |> shouldEqual false
 
     let entityText = files.[entityFile]
+    let entityPlain = renderedUsageText entityText
     let addPageText = files.[addPage]
 
     // Every overload is documented on the group page, including per-overload parameters.
@@ -234,40 +268,54 @@ let ``ApiDocs shows overloads as a group and generates a page for them`` (format
     addPageText |> shouldContainText "Adds three integers"
     addPageText |> shouldContainText "The third integer"
 
+    // Overloads with different [category:] tags stay in one group with unique anchors.
+    entityText |> shouldContainText "Categorized overload in Basic"
+    entityText |> shouldContainText "Categorized overload in Advanced"
+
+    // Inherited overloads from a documented base class link to the base class's real overload page.
+    let derivedText = files.[sprintf "fslib-derivedcalculator.%s" format.Extension]
+
+    derivedText
+    |> shouldContainText (sprintf "fslib-overloadedcalculator-add-overloads%s#Add" format.ExtensionInUrl)
+
+    // Inherited overloads from an external base class (not in the model) must not emit 404 overload links.
+    let extDerivedText = files.[sprintf "fslib-externalbasederived.%s" format.Extension]
+    extDerivedText |> shouldNotContainText "-overloads"
+
+    // Every overload signature with its parameters is shown on the entity page.
+    entityPlain |> shouldContainText "this.Add(x, y)"
+    entityPlain |> shouldContainText "this.Add(x, y, z)"
+
     match format with
     | OutputFormat.Html ->
-        // The entity page links the group to its page and counts the other overload.
+        // The entity page links each overload signature to its anchor on the overload page.
         entityText |> shouldContainText "+1 other overload"
 
-        // The shared member name is shown once for the group, not once per overload:
-        // per-overload usage text (`this.Add`) is identical for every overload, so
-        // repeating it made the grouped entry indistinguishable from the ungrouped list.
-        countOccurrences "fslib-overloadedcalculator-add-overloads.html#Add\"" entityText
-        |> shouldEqual 1
+        entityText
+        |> shouldContainText "fslib-overloadedcalculator-add-overloads.html#Add\""
 
         entityText
-        |> shouldNotContainText "fslib-overloadedcalculator-add-overloads.html#Add-2"
+        |> shouldContainText "fslib-overloadedcalculator-add-overloads.html#Add-2\""
 
-        // Per-overload summaries are still listed on the entity page.
+        // Per-overload summaries are listed on the entity page.
         entityText |> shouldContainText "Adds two integers"
         entityText |> shouldContainText "Adds three integers"
 
-        // The group anchor (kept for existing #Add links) appears once, and the second
-        // overload keeps its own unique anchor (on its description) instead of a
-        // duplicate #Add.
+        // Unique anchors for both Add and cross-category Compute overloads.
         countOccurrences "id=\"Add\"" entityText |> shouldEqual 1
         countOccurrences "id=\"Add-2\"" entityText |> shouldEqual 1
-        // The group page does the same for its own anchors, linking to each overload.
+        countOccurrences "id=\"Compute\"" entityText |> shouldEqual 1
+        countOccurrences "id=\"Compute-2\"" entityText |> shouldEqual 1
         countOccurrences "id=\"Add\"" addPageText |> shouldEqual 1
         countOccurrences "id=\"Add-2\"" addPageText |> shouldEqual 1
     | OutputFormat.Markdown ->
         entityText |> shouldContainText "Add (2 overloads)"
         entityText |> shouldContainText "View all 2 overloads"
         entityText |> shouldContainText "fslib-overloadedcalculator-add-overloads#Add"
-        // No repeated per-overload usage heading (`this.Add`) on the entity page.
-        entityText |> shouldNotContainText "this.Add"
         countOccurrences "<a name=\"Add\"></a>" entityText |> shouldEqual 1
         countOccurrences "<a name=\"Add-2\"></a>" entityText |> shouldEqual 1
+        countOccurrences "<a name=\"Compute\"></a>" entityText |> shouldEqual 1
+        countOccurrences "<a name=\"Compute-2\"></a>" entityText |> shouldEqual 1
         countOccurrences "<a name=\"Add\"></a>" addPageText |> shouldEqual 1
         countOccurrences "<a name=\"Add-2\"></a>" addPageText |> shouldEqual 1
 

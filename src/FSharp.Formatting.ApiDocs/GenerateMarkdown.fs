@@ -59,128 +59,115 @@ type MarkdownRender(model: ApiDocModel, ?menuTemplateFolder: string) =
     let overloadPageBaseNames = lazy (Categorise.overloadPageBaseNames model)
 
     let resolvedOverloadBaseName (entityUrlBaseName: string) (group: ApiDocMemberGroup) =
-        Categorise.resolvedOverloadBaseName overloadPageBaseNames.Value entityUrlBaseName group
+        Categorise.tryResolveOverloadBaseName overloadPageBaseNames.Value entityUrlBaseName group
+        |> Option.defaultWith (fun () -> group.DefaultUrlBaseName entityUrlBaseName)
 
-    let overloadPageUrl (group: ApiDocMemberGroup) =
-        match group.Members with
-        | head :: _ ->
-            ApiDocMemberGroup.GetUrl(
-                resolvedOverloadBaseName head.UrlBaseName group,
-                root,
-                collectionName,
-                qualify,
-                model.FileExtensions.InUrl
-            )
-        | [] -> ""
+    let tryOverloadPageUrl (group: ApiDocMemberGroup) =
+        Categorise.tryOverloadPageUrl
+            overloadPageBaseNames.Value
+            root
+            collectionName
+            qualify
+            model.FileExtensions.InUrl
+            group
 
-    let overloadGroupTitle (entityName: string) (group: ApiDocMemberGroup) =
-        if group.Name.Trim('`') = ".ctor" then
-            sprintf "%s Constructor" entityName
-        else
-            sprintf "%s.%s" entityName group.Name
-
-    let renderMemberContent (showHeading: bool) (anchor: string option) (m: ApiDocMember) =
+    let renderMemberContent (anchor: string option) (m: ApiDocMember) =
         [
-            for _single in [ () ] do
-                // HTML anchor so existing per-member links (#Name) continue to work.
-                // None when the caller already emitted the group anchor for this overload.
-                match anchor with
-                | None -> ()
-                | Some anchor -> p [ !!(sprintf "<a name=\"%s\"></a>" (urlEncode anchor)) ]
+            // HTML anchor so existing per-member links (#Name) continue to work.
+            // None when the caller already emitted the group anchor for this overload.
+            match anchor with
+            | None -> ()
+            | Some anchor -> p [ !!(sprintf "<a name=\"%s\"></a>" (urlEncode anchor)) ]
 
-                // Member heading containing the full usage signature. Suppressed for an
-                // overload group on the entity page, where the group heading already
-                // names the member and the per-overload usage text would repeat it
-                // identically (e.g. `this.Add` for every overload).
-                if showHeading then
-                    ``####`` [ embed m.UsageHtml ]
+            // Member heading containing the full usage signature
+            ``####`` [ embed m.UsageHtml ]
 
-                let summary = m.Comment.Summary
+            let summary = m.Comment.Summary
 
-                if not (summary.HtmlText |> String.IsNullOrWhiteSpace) then
-                    p [ embed m.Comment.Summary ]
+            if not (summary.HtmlText |> String.IsNullOrWhiteSpace) then
+                p [ embed m.Comment.Summary ]
 
-                match m.Comment.Remarks with
+            match m.Comment.Remarks with
+            | None -> ()
+            | Some r -> p [ embed r ]
+
+            if not m.Parameters.IsEmpty then
+                p [ strong [ !!"Parameters:" ] ]
+
+                for parameter in m.Parameters do
+                    p [ strong [ !!parameter.ParameterNameText ]; !!": "; embed parameter.ParameterType ]
+
+                    match parameter.ParameterDocs with
+                    | None -> ()
+                    | Some d -> p [ embed d ]
+
+            match m.ExtendedType with
+            | None -> ()
+            | Some(_, extendedTypeHtml) -> p [ !!"Extended Type: "; embed extendedTypeHtml ]
+
+            match m.ReturnInfo.ReturnType with
+            | None -> ()
+            | Some(_, returnTypeHtml) ->
+                p [
+                    !!(if m.Kind <> ApiDocMemberKind.RecordField then
+                           "Returns: "
+                       else
+                           "Field type: ")
+                    embed returnTypeHtml
+                ]
+
+                match m.ReturnInfo.ReturnDocs with
                 | None -> ()
                 | Some r -> p [ embed r ]
 
-                if not m.Parameters.IsEmpty then
-                    p [ strong [ !!"Parameters:" ] ]
+            match m.FormatTypeArguments with
+            | None -> ()
+            | Some v ->
+                if m.TypeConstraintDisplayMode = TypeConstraintDisplayMode.Short then
+                    match m.FormatShortTypeConstraints with
+                    | None -> p [ !!("Type parameters: " + v) ]
+                    | Some c -> p [ !!(sprintf "Type parameters: %s (requires %s)" v c) ]
+                else
+                    p [ !!("Type parameters: " + v) ]
 
-                    for parameter in m.Parameters do
-                        p [ strong [ !!parameter.ParameterNameText ]; !!": "; embed parameter.ParameterType ]
-
-                        match parameter.ParameterDocs with
-                        | None -> ()
-                        | Some d -> p [ embed d ]
-
-                match m.ExtendedType with
+            if m.TypeConstraintDisplayMode = TypeConstraintDisplayMode.Full then
+                match m.FormatTypeConstraints with
                 | None -> ()
-                | Some(_, extendedTypeHtml) -> p [ !!"Extended Type: "; embed extendedTypeHtml ]
+                | Some c -> p [ !!"Constraints: "; !!c ]
 
-                match m.ReturnInfo.ReturnType with
-                | None -> ()
-                | Some(_, returnTypeHtml) ->
+            if not m.Comment.Exceptions.IsEmpty then
+                for (nm, url, html) in m.Comment.Exceptions do
                     p [
-                        !!(if m.Kind <> ApiDocMemberKind.RecordField then
-                               "Returns: "
-                           else
-                               "Field type: ")
-                        embed returnTypeHtml
+                        match url with
+                        | None -> ()
+                        | Some href -> link [ !!nm ] href
+                        embed html
                     ]
 
-                    match m.ReturnInfo.ReturnDocs with
-                    | None -> ()
-                    | Some r -> p [ embed r ]
+            for e in m.Comment.Notes do
+                ``#####`` [ !!"Note" ]
+                p [ embed e ]
 
-                match m.FormatTypeArguments with
-                | None -> ()
-                | Some v ->
-                    if m.TypeConstraintDisplayMode = TypeConstraintDisplayMode.Short then
-                        match m.FormatShortTypeConstraints with
-                        | None -> p [ !!("Type parameters: " + v) ]
-                        | Some c -> p [ !!(sprintf "Type parameters: %s (requires %s)" v c) ]
-                    else
-                        p [ !!("Type parameters: " + v) ]
+            if not m.Comment.SeeAlso.IsEmpty then
+                ``#####`` [ !!"See also" ]
 
-                if m.TypeConstraintDisplayMode = TypeConstraintDisplayMode.Full then
-                    match m.FormatTypeConstraints with
-                    | None -> ()
-                    | Some c -> p [ !!"Constraints: "; !!c ]
-
-                if not m.Comment.Exceptions.IsEmpty then
-                    for (nm, url, html) in m.Comment.Exceptions do
-                        p [
+                ul [
+                    for (nm, url, html) in m.Comment.SeeAlso do
+                        [
                             match url with
-                            | None -> ()
-                            | Some href -> link [ !!nm ] href
-                            embed html
+                            | Some href -> p [ link [ !!nm ] href ]
+                            | None -> p [ embed html ]
                         ]
+                ]
 
-                for e in m.Comment.Notes do
-                    ``#####`` [ !!"Note" ]
-                    p [ embed e ]
+            for e in m.Comment.Examples do
+                ``#####`` [ !!"Example" ]
+                p [ embed e ]
 
-                if not m.Comment.SeeAlso.IsEmpty then
-                    ``#####`` [ !!"See also" ]
+            let sl = sourceLink m.SourceLocation
 
-                    ul [
-                        for (nm, url, html) in m.Comment.SeeAlso do
-                            [
-                                match url with
-                                | Some href -> p [ link [ !!nm ] href ]
-                                | None -> p [ embed html ]
-                            ]
-                    ]
-
-                for e in m.Comment.Examples do
-                    ``#####`` [ !!"Example" ]
-                    p [ embed e ]
-
-                let sl = sourceLink m.SourceLocation
-
-                if not sl.IsEmpty then
-                    p sl
+            if not sl.IsEmpty then
+                p sl
         ]
 
     /// Renders a Markdown section for a group of API members with the given section header.
@@ -192,7 +179,7 @@ type MarkdownRender(model: ApiDocModel, ?menuTemplateFolder: string) =
 
                 for group in ApiDocMemberGroup.Group members do
                     if group.IsOverloadGroup then
-                        let pageUrl = overloadPageUrl group
+                        let pageUrl = tryOverloadPageUrl group
 
                         p [ !!(sprintf "<a name=\"%s\"></a>" (urlEncode group.AnchorName)) ]
 
@@ -206,27 +193,30 @@ type MarkdownRender(model: ApiDocModel, ?menuTemplateFolder: string) =
                                 group.Members.Length)
                         ]
 
-                        p [
-                            link
-                                [ !!(sprintf "View all %d overloads" group.Members.Length) ]
-                                (pageUrl + "#" + group.AnchorName)
-                        ]
+                        match pageUrl with
+                        | Some url ->
+                            p [
+                                link
+                                    [ !!(sprintf "View all %d overloads" group.Members.Length) ]
+                                    (url + "#" + group.AnchorName)
+                            ]
+                        | None -> ()
 
                         for (index, m) in List.indexed group.Members do
                             // The first overload's anchor is the group anchor emitted above.
                             let anchor = if index = 0 then None else Some(group.AnchorForIndex index)
 
-                            yield! renderMemberContent false anchor m
+                            yield! renderMemberContent anchor m
                     else
                         for m in group.Members do
-                            yield! renderMemberContent true (Some m.Name) m
+                            yield! renderMemberContent (Some m.Name) m
         ]
 
     let overloadContent (info: ApiDocEntityInfo) (group: ApiDocMemberGroup) =
         let entity = info.Entity
 
         [
-            ``##`` [ !!(overloadGroupTitle entity.Name group) ]
+            ``##`` [ !!(Categorise.overloadGroupTitle entity.Name group) ]
 
             p [
                 link
@@ -237,7 +227,7 @@ type MarkdownRender(model: ApiDocModel, ?menuTemplateFolder: string) =
             p [ !!(sprintf "%d overloads" group.Members.Length) ]
 
             for (index, m) in List.indexed group.Members do
-                yield! renderMemberContent true (Some(group.AnchorForIndex index)) m
+                yield! renderMemberContent (Some(group.AnchorForIndex index)) m
         ]
 
     /// Renders a Markdown table listing the given entities (types and modules) with links and summaries.
@@ -697,7 +687,8 @@ type MarkdownRender(model: ApiDocModel, ?menuTemplateFolder: string) =
                     let content () =
                         MarkdownDocument(overloadContent info group, Map.empty)
 
-                    let pageTitle = sprintf "%s (%s)" (overloadGroupTitle info.Entity.Name group) collectionName
+                    let pageTitle =
+                        sprintf "%s (%s)" (Categorise.overloadGroupTitle info.Entity.Name group) collectionName
 
                     let toc = listOfNamespaces false true (Some info.Namespace)
 

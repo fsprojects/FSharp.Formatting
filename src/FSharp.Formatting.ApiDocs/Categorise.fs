@@ -14,11 +14,25 @@ let private getSortedCategories xs exclude category categoryIndex =
     |> List.sortBy (fun (cat, _xs, x) -> categoryIndex x, cat)
     |> List.map (fun (cat, xs, _x) -> cat, xs)
 
-/// Groups members by their Category/CategoryIndex, sorts alphabetically within each category
+/// Groups members by their Category/CategoryIndex, keeping every overload group intact in a
+/// single category (the earliest category declared by any overload in the group) so entity pages,
+/// overload pages, and the search index always agree on grouping and anchors.
 let getMembersByCategory (members: ApiDocMember list) =
-    getSortedCategories members (fun m -> m.Exclude) (fun m -> m.Category) (fun m -> m.CategoryIndex)
-    |> List.mapi (fun i (key, elems) ->
-        let elems = elems |> List.sortBy (fun m -> m.Name)
+    let visible = members |> List.filter (fun m -> not m.Exclude)
+    let groups = ApiDocMemberGroup.Group visible
+
+    let groupCategory (g: ApiDocMemberGroup) =
+        let chosen = g.Members |> List.minBy (fun m -> m.CategoryIndex, m.Category)
+        chosen.Category, chosen.CategoryIndex
+
+    groups
+    |> List.groupBy (fun g -> fst (groupCategory g))
+    |> List.map (fun (cat, gs) ->
+        let minIdx = gs |> List.map (fun g -> snd (groupCategory g)) |> List.min
+        (cat, gs, minIdx))
+    |> List.sortBy (fun (cat, _gs, minIdx) -> minIdx, cat)
+    |> List.mapi (fun i (key, gs, _minIdx) ->
+        let elems = gs |> List.sortBy (fun g -> g.Name) |> List.collect (fun g -> g.Members)
 
         let name =
             if String.IsNullOrEmpty(key) then
@@ -115,14 +129,11 @@ let entities (nsIndex: int, ns: ApiDocNamespace, suppress) =
 /// Returns the overload groups (more than one member) of an entity, with excluded and obsolete
 /// members removed, matching what the entity page shows.
 let overloadGroupsForEntity (entity: ApiDocEntity) =
-    entity.AllMembers
-    |> List.filter (fun m -> not m.Exclude && not m.IsObsolete)
-    |> ApiDocMemberGroup.Group
-    |> List.filter (fun g -> g.IsOverloadGroup)
+    entity.MemberGroups |> List.filter (fun g -> g.IsOverloadGroup)
 
 /// The key identifying an overload group of an entity in the overload-page name map.
 let overloadGroupKey (entityUrlBaseName: string) (group: ApiDocMemberGroup) =
-    sprintf "%s|%A|%s" entityUrlBaseName group.Kind group.Name
+    sprintf "%s|%A|%s|%s" entityUrlBaseName group.Kind group.ExtendedTypeKey group.Name
 
 /// Recursively collects an entity and all its nested entities
 let private collectAllEntities (entity: ApiDocEntity) =
@@ -171,17 +182,40 @@ let overloadPageBaseNames (model: ApiDocModel) =
 
     result
 
-/// Resolves the URL base name of the page generated for an overload group, falling back to the
-/// group's default name when it is not in the model's map (e.g. an inherited-member group whose
-/// declaring entity is not part of the model).
-let resolvedOverloadBaseName
+/// Tries to resolve the URL base name of the page generated for an overload group.
+/// Returns None when no overload page was generated for that declaring entity in the model
+/// (e.g. inherited members from an external base type), so callers avoid emitting 404 links.
+let tryResolveOverloadBaseName
     (pageBaseNames: IDictionary<string, string>)
     (entityUrlBaseName: string)
     (group: ApiDocMemberGroup)
     =
     match pageBaseNames.TryGetValue(overloadGroupKey entityUrlBaseName group) with
-    | true, baseName -> baseName
-    | false, _ -> group.DefaultUrlBaseName(entityUrlBaseName)
+    | true, baseName -> Some baseName
+    | false, _ -> None
+
+/// Resolves the URL of the generated overload page for a group, or None if no page exists for it.
+let tryOverloadPageUrl
+    (pageBaseNames: IDictionary<string, string>)
+    root
+    collectionName
+    qualify
+    extensionInUrl
+    (group: ApiDocMemberGroup)
+    =
+    match group.Members with
+    | head :: _ ->
+        tryResolveOverloadBaseName pageBaseNames head.UrlBaseName group
+        |> Option.map (fun baseName ->
+            ApiDocMemberGroup.GetUrl(baseName, root, collectionName, qualify, extensionInUrl))
+    | [] -> None
+
+/// Builds the heading/title for an overload group page (shared by HTML and Markdown renderers).
+let overloadGroupTitle (entityName: string) (group: ApiDocMemberGroup) =
+    if group.Name.Trim('`') = ".ctor" then
+        sprintf "%s Constructor" entityName
+    else
+        sprintf "%s.%s" entityName group.Name
 
 /// Returns the category groups for every namespace in the model, skipping empty namespaces
 let model (apiDocModel: ApiDocModel) =

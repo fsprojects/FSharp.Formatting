@@ -264,25 +264,22 @@ The use of `[omit]` and other commands in XML comments is deprecated, please use
 (**
 ### Overloaded members
 
-Overloaded methods, constructors and functions that share a name are shown as a single entry
-on the type or module page, rather than one entry per overload. The shared member name is shown
-only once (per-overload usage text such as `this.Add` would otherwise repeat identically, since
-instance-member usage omits arguments), together with a "+N other overloads" count, the
-per-overload summaries, and a link to a page generated for the group —
-`reference/<type>-<member>-overloads.html`, for example
-`fsharp-quotations-fsharpexpr-call-overloads.html` for the two `Expr.Call` signatures — which
-lists every overload in full, with its parameters, return value and documentation.
+Overloaded methods and constructors that share a name are shown as a single entry on the type
+or module page, listing each overload's signature and summary together with a "+N other overloads"
+count and a link to a dedicated page generated for the group (`reference/<type>-<member>-overloads.html`,
+for example `fsharp-quotations-fsharpexpr-call-overloads.html` for the two `Expr.Call` signatures)
+that documents every overload in full.
 
 Anchors work as follows:
 
 * The entity page keeps the group anchor `#<MemberName>`, so existing links to
   `#<MemberName>` land on the group.
-* Each overload has a unique anchor, `#<MemberName>`, `#<MemberName>-2`, `#<MemberName>-3`, ...
-  on the generated overload page, and each per-overload search result links to its anchor there.
-* Search results for an overloaded member link directly to its anchor on the overload page.
+* Each overload has a unique anchor (`#<MemberName>`, `#<MemberName>-2`, `#<MemberName>-3`, ...)
+  on both the entity page and the generated overload page, and search results for an overloaded
+  member link directly to its anchor on the overload page.
 
-This applies to both the HTML and Markdown API documentation output. Union cases, record
-fields and static parameters cannot be overloaded and are never grouped.
+This applies to both the HTML and Markdown API documentation output. Module values/functions,
+union cases, record fields and static parameters cannot be overloaded and are never grouped.
 *)
 
 (**

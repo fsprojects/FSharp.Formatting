@@ -65,19 +65,20 @@ let searchIndexEntriesForModelWithRoot (root: string) (model: ApiDocModel) =
         let uris = System.Collections.Generic.Dictionary<ApiDocMember, string>()
 
         for group in Categorise.overloadGroupsForEntity entity do
-            let baseName = Categorise.resolvedOverloadBaseName overloadPageBaseNames entity.UrlBaseName group
+            match Categorise.tryResolveOverloadBaseName overloadPageBaseNames entity.UrlBaseName group with
+            | Some baseName ->
+                let pageUrl =
+                    ApiDocMemberGroup.GetUrl(
+                        baseName,
+                        root,
+                        model.Collection.CollectionName,
+                        model.Qualify,
+                        model.FileExtensions.InUrl
+                    )
 
-            let pageUrl =
-                ApiDocMemberGroup.GetUrl(
-                    baseName,
-                    root,
-                    model.Collection.CollectionName,
-                    model.Qualify,
-                    model.FileExtensions.InUrl
-                )
-
-            for (index, memb) in List.indexed group.Members do
-                uris.[memb] <- pageUrl + "#" + group.AnchorForIndex(index)
+                for (index, memb) in List.indexed group.Members do
+                    uris.[memb] <- pageUrl + "#" + group.AnchorForIndex(index)
+            | None -> ()
 
         uris
 
