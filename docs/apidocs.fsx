@@ -262,6 +262,31 @@ The use of `[omit]` and other commands in XML comments is deprecated, please use
 
 *)
 (**
+### Overloaded members
+
+Overloaded methods and constructors that share a name are shown as a single entry on the type
+or module page, listing each overload's signature and summary together with a "+N other overloads"
+count and a link to a dedicated page generated for the group (`reference/<type>-<member>-overloads.html`,
+for example `fsharp-quotations-fsharpexpr-call-overloads.html` for the two `Expr.Call` signatures)
+that documents every overload in full.
+
+Anchors work as follows:
+
+* The entity page keeps the group anchor `#<MemberName>`, so existing links to
+  `#<MemberName>` land on the group.
+* Each overload has a unique anchor (`#<MemberName>`, `#<MemberName>-2`, `#<MemberName>-3`, ...)
+  on both the entity page and the generated overload page, and search results for an overloaded
+  member link directly to its anchor on the overload page.
+
+If overloads of the same member are assigned different `[category:]` tags, the whole overload
+group is shown in the earliest category so the entity page, overload page and search index stay
+consistent.
+
+This applies to both the HTML and Markdown API documentation output. Module values/functions,
+union cases, record fields and static parameters cannot be overloaded and are never grouped.
+*)
+
+(**
 
 ## Go to Source links
 

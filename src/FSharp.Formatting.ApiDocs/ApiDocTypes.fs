@@ -82,6 +82,44 @@ module internal Utils =
         ty.HasTypeDefinition
         && ty.TypeDefinition.XmlDocSig = "T:Microsoft.FSharp.Core.unit"
 
+    /// Turns a member display name into a lowercase, filesystem-safe segment for
+    /// use in a generated overload-group page name, e.g. ".ctor" -> "ctor", "(+)" -> "op-addition".
+    let sanitizeMemberNameForUrl (name: string) =
+        let trimmed = name.Trim()
+
+        let normalized =
+            if
+                trimmed.Length >= 3
+                && trimmed.StartsWith("(", StringComparison.Ordinal)
+                && trimmed.EndsWith(")", StringComparison.Ordinal)
+            then
+                let inner = trimmed.Substring(1, trimmed.Length - 2).Trim()
+
+                if String.IsNullOrWhiteSpace inner then
+                    trimmed
+                else
+                    FSharp.Compiler.Syntax.PrettyNaming.CompileOpName inner
+            else
+                trimmed
+
+        let sb = System.Text.StringBuilder(normalized.Length)
+        let mutable prevDash = true
+
+        for ch in normalized do
+            if Char.IsLetterOrDigit ch then
+                sb.Append(Char.ToLowerInvariant ch) |> ignore
+                prevDash <- false
+            elif not prevDash then
+                sb.Append('-') |> ignore
+                prevDash <- true
+
+        let sanitized = sb.ToString().Trim('-')
+
+        if String.IsNullOrWhiteSpace sanitized then
+            "member"
+        else
+            sanitized
+
     module List =
 
         let tailOrEmpty xs =
@@ -616,6 +654,107 @@ type ApiDocMember
     /// Returns the custom operation name, when this attribute is the CustomOperationAttribute.
     member x.CustomOperationName = ApiDocAttribute.TryGetCustomOperationName(x.Attributes)
 
+/// Represents a group of same-named members of an entity: either a single member, or a set of
+/// overloaded methods/constructors/functions sharing one name and kind (e.g. the two
+/// <c>Expr.Call</c> signatures). Overload groups are shown as a single entry on the entity page
+/// and get a generated page of their own listing every overload (see issue #585).
+type ApiDocMemberGroup(name: string, kind: ApiDocMemberKind, members: ApiDocMember list) =
+
+    /// The name shared by every member of the group
+    member _.Name: string = name
+
+    /// The kind shared by every member of the group
+    member _.Kind: ApiDocMemberKind = kind
+
+    /// The members of the group, in documentation order
+    member _.Members: ApiDocMember list = members
+
+    /// Gets a value indicating whether this group holds more than one member (i.e. it is an overload group)
+    member x.IsOverloadGroup: bool = members.Length > 1
+
+    /// The anchor identifying the group as a whole. This is the name existing links
+    /// (<c>#MemberName</c>) already point at, so those links land on the group.
+    member x.AnchorName: string = name
+
+    /// The anchor identifying the overload at <paramref name="index"/> within the group:
+    /// the plain name for the first overload, <c>Name-2</c>, <c>Name-3</c>, ... for the rest,
+    /// so every overload on a page has a unique anchor.
+    member x.AnchorForIndex(index: int) =
+        if index = 0 then name else sprintf "%s-%d" name (index + 1)
+
+    /// The default URL base name of the page generated for an overload group of this name on an
+    /// entity with the given URL base name, e.g. <c>fsharp-quotations-fsharpexpr-call-overloads</c>.
+    /// Renderers may suffix this if it collides with another generated page.
+    member _.DefaultUrlBaseName(entityUrlBaseName: string) =
+        sprintf "%s-%s-overloads" entityUrlBaseName (sanitizeMemberNameForUrl name)
+
+    /// Compute the URL of the page generated for an overload group with the given URL base name
+    static member GetUrl(urlBaseName, root, collectionName, qualify, extension) =
+        sprintf "%sreference/%s%s%s" root (if qualify then collectionName + "/" else "") urlBaseName extension
+
+    /// Compute the output file of the page generated for an overload group with the given URL base name
+    static member GetOutputFile(urlBaseName, collectionName, qualify, extension) =
+        sprintf "reference/%s%s%s" (if qualify then collectionName + "/" else "") urlBaseName extension
+
+    static member private ExtendedTypeKeyOf(m: ApiDocMember) =
+        match m.Kind, m.ExtendedType with
+        | ApiDocMemberKind.TypeExtension, Some(ext, _) -> ext.XmlDocSig
+        | _ -> ""
+
+    /// Identifies the extended type for a <see cref="F:ApiDocMemberKind.TypeExtension"/> group,
+    /// or empty string for other kinds, so extension methods on different types never collide.
+    member internal _.ExtendedTypeKey: string =
+        match members with
+        | head :: _ -> ApiDocMemberGroup.ExtendedTypeKeyOf head
+        | [] -> ""
+
+    /// Groups members sharing a name and kind (and extended type for type extensions), preserving
+    /// the order of first appearance and the order within each group. Kinds that cannot be
+    /// overloaded (module values/functions, union cases, record fields, static parameters, active
+    /// patterns) are always left as singletons.
+    static member Group(members: ApiDocMember list) : ApiDocMemberGroup list =
+        let isOverloadableKind (kind: ApiDocMemberKind) =
+            match kind with
+            | ApiDocMemberKind.Constructor
+            | ApiDocMemberKind.InstanceMember
+            | ApiDocMemberKind.StaticMember
+            | ApiDocMemberKind.TypeExtension -> true
+            | _ -> false
+
+        // Bucket overloadable members by (kind, extendedType, name); kinds that cannot be
+        // overloaded get a key unique to their position, so they always stay singletons.
+        let order = ResizeArray<string>()
+        let byKey = Dictionary<string, ResizeArray<ApiDocMember>>()
+
+        members
+        |> List.indexed
+        |> List.iter (fun (index, m) ->
+            let key =
+                if isOverloadableKind m.Kind then
+                    sprintf "%A|%s|%s" m.Kind (ApiDocMemberGroup.ExtendedTypeKeyOf m) m.Name
+                else
+                    sprintf "singleton|%d" index
+
+            match byKey.TryGetValue(key) with
+            | true, grp -> grp.Add(m)
+            | false, _ ->
+                let grp = ResizeArray<ApiDocMember>()
+                grp.Add(m)
+                byKey.[key] <- grp
+                order.Add(key))
+
+        [
+            for key in order do
+                let grp = byKey.[key]
+
+                // Show shorter signatures first: within a group the input order is not
+                // meaningful (FCS does not promise an order for overloads, and the member
+                // lists were sorted by name only).
+                let grp = grp |> Seq.toList |> List.sortBy (fun m -> m.Parameters.Length)
+                let head = grp.Head
+                yield ApiDocMemberGroup(head.Name, head.Kind, grp)
+        ]
+
 /// Represents a type definition integrated with its associated documentation
 type ApiDocEntity
     (
@@ -703,6 +842,14 @@ type ApiDocEntity
     /// All members of the type
     member x.AllMembers: ApiDocMember list =
         List.concat [ ctors; inst; stat; cases; fields; statParams; vals; exts; pats ]
+
+    /// Visible (non-excluded, non-obsolete) members grouped by name and kind, matching what the
+    /// generated entity pages show, so overloaded methods/constructors appear as one
+    /// <see cref="T:ApiDocMemberGroup"/> (see <see cref="P:ApiDocMemberGroup.IsOverloadGroup"/>)
+    member x.MemberGroups: ApiDocMemberGroup list =
+        x.AllMembers
+        |> List.filter (fun m -> not m.Exclude && not m.IsObsolete)
+        |> ApiDocMemberGroup.Group
 
     /// All interfaces of the type, formatted
     member x.AllInterfaces: (FSharpType * ApiDocHtml) list = allInterfaces

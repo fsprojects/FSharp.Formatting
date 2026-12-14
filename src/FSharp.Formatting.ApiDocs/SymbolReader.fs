@@ -240,7 +240,7 @@ module internal SymbolReader =
                         !!name
                         if preferNoParens then
                             !!"&#32;"
-                            fullArgUsage
+                        fullArgUsage
                     ]
 
             // A hack for Array.Parallel.map in FSharp.Core. TODO: generalise this
