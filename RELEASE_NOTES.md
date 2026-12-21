@@ -1,12 +1,13 @@
 # Changelog
 
-## [Unreleased]
+## [23.0.0-alpha.10] - 2026-12-21
 
 ### Added
 * Overloaded methods and constructors are now grouped into a single entry on the entity page with a dedicated per-group overload page, unique anchors (`#Name`, `#Name-2`, ...), and matching search index links. [#1386](https://github.com/fsprojects/FSharp.Formatting/pull/1386)
+* The documentation has a guide for upgrading from version 22 to 23, see "Upgrading fsdocs". [#1389](https://github.com/fsprojects/FSharp.Formatting/pull/1389)
 
 ### Changed
-* Update FCS to 43.13.404 and FSharp.Core to 10.1.404. [#1379](https://github.com/fsprojects/FSharp.Formatting/pull/1379)
+* Update FCS to 43.14.102 and FSharp.Core to 11.0.102. [#1387](https://github.com/fsprojects/FSharp.Formatting/pull/1387)
 
 ### Fixed
 * Restored parameter lists in instance-member usage text (e.g. `this.Add(x, y)` and `this.MultArg(arg1, arg2)`), which had been omitted since #716. [#1386](https://github.com/fsprojects/FSharp.Formatting/pull/1386)
