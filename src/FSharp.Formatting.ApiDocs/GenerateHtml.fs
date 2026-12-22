@@ -455,15 +455,6 @@ type HtmlRender(model: ApiDocModel, ?menuTemplateFolder: string) =
                         [ p [] [ a [ Id anchor ] [ a [ Href href ] [ embed m.UsageHtml ] ] ] ]
                         (memberTooltip m)
 
-                span [ Class "fsdocs-overload-count" ] [
-                    encode (
-                        sprintf
-                            "(+%d other overload%s)"
-                            (group.Members.Length - 1)
-                            (if group.Members.Length = 2 then "" else "s")
-                    )
-                ]
-
                 match pageUrl with
                 | Some url -> p [] [ a [ Href url; Class "fsdocs-overload-link" ] [ !!"All overloads" ] ]
                 | None -> ()
