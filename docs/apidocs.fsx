@@ -265,8 +265,8 @@ The use of `[omit]` and other commands in XML comments is deprecated, please use
 ### Overloaded members
 
 Overloaded methods and constructors that share a name are shown as a single entry on the type
-or module page, listing each overload's signature and summary together with a "+N other overloads"
-count and a link to a dedicated page generated for the group (`reference/<type>-<member>-overloads.html`,
+or module page, listing each overload's signature and summary together with a link to a dedicated
+page generated for the group (`reference/<type>-<member>-overloads.html`,
 for example `fsharp-quotations-fsharpexpr-call-overloads.html` for the two `Expr.Call` signatures)
 that documents every overload in full.
 

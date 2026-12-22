@@ -288,9 +288,11 @@ let ``ApiDocs shows overloads as a group and generates a page for them`` (format
 
     match format with
     | OutputFormat.Html ->
-        // The entity page links each overload signature to its anchor on the overload page.
-        entityText |> shouldContainText "+1 other overload"
+        // The row already lists every overload, so it must not claim there are others (#1390).
+        entityText |> shouldNotContainText "other overload"
+        entityText |> shouldContainText "All overloads"
 
+        // The entity page links each overload signature to its anchor on the overload page.
         entityText
         |> shouldContainText "fslib-overloadedcalculator-add-overloads.html#Add\""
 
