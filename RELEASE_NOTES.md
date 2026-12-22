@@ -3,7 +3,7 @@
 ## [Unreleased]
 
 ### Fixed
-* An overload group on an entity page no longer says "(+N other overloads)" below a list that already shows every overload. [#1390](https://github.com/fsprojects/FSharp.Formatting/issues/1390)
+* An overload group on an entity page no longer says "(+N other overloads)" below a list that already shows every overload. [#1393](https://github.com/fsprojects/FSharp.Formatting/pull/1393)
 
 ## [23.0.0-alpha.10] - 2026-12-21
 
