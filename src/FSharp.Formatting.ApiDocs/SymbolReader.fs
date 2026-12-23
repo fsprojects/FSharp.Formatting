@@ -103,12 +103,23 @@ module internal SymbolReader =
         let name = attribute.AttributeType.DisplayName
         let fullName = attribute.AttributeType.FullName
 
-        let constructorArguments = attribute.ConstructorArguments |> Seq.map snd |> Seq.toList
+        // The compiler throws for an argument it cannot represent, such as the typeof<List> in
+        // CollectionBuilder(typeof<List>, "Create"). That must not cost the symbol its page.
+        let argumentsOrEmpty (read: unit -> 'T list) =
+            try
+                read ()
+            with e ->
+                logger.Debugf "Could not read the arguments of attribute '%s': %s" name e.Message
+                []
+
+        let constructorArguments =
+            argumentsOrEmpty (fun () -> attribute.ConstructorArguments |> Seq.map snd |> Seq.toList)
 
         let namedArguments =
-            attribute.NamedArguments
-            |> Seq.map (fun (_, name, _, value) -> (name, value))
-            |> Seq.toList
+            argumentsOrEmpty (fun () ->
+                attribute.NamedArguments
+                |> Seq.map (fun (_, name, _, value) -> (name, value))
+                |> Seq.toList)
 
         ApiDocAttribute(name, fullName, constructorArguments, namedArguments)
 
@@ -519,14 +530,14 @@ module internal SymbolReader =
     let getTypeLink (ctx: ReadingContext) undefinedLink =
         // Append 'T:' to try to get the link from urlmap
         match ctx.UrlMap.ResolveCref("T:" + undefinedLink) with
-        | Some cRef -> if cRef.IsInternal then Some(undefinedLink, cRef) else None
-        | None -> None
+        | Some(CrefReference.Internal(niceName, link)) -> Some(undefinedLink, link, niceName)
+        | _ -> None
 
     /// Adds a cross-type link to the document defined links
     /// Appends a link definition to the document if the target is a valid URL.
     let addLinkToType (doc: LiterateDocument) link =
         match link with
-        | Some(k, v) -> do doc.DefinedLinks.Add(k, (v.ReferenceLink, Some v.NiceName))
+        | Some(k, link, niceName) -> do doc.DefinedLinks.Add(k, (link, Some niceName))
         | None -> ()
 
     /// Wraps the span inside an IndirectLink if it is an inline code that can be converted to a link
@@ -595,7 +606,7 @@ module internal SymbolReader =
             )
 
         let doc = doc |> addMissingLinkToTypes ctx
-        let html = readMarkdownCommentAsHtml el doc
+        let html = readMarkdownCommentAsHtml ctx.UrlMap el doc
         // TODO: namespace summaries for markdown comments
         let nsdocs = None
         cmds, html, nsdocs
@@ -668,6 +679,73 @@ module internal SymbolReader =
 
                 readXmlCommentAndCommands ctx sum.Value el cmds
 
+    /// Whether the commands of a doc comment ask to leave the symbol out.
+    let isExcludedByCommands (cmds: IDictionary<string, string>) =
+        match cmds with
+        | Command "omit" v
+        | Command "exclude" v
+        | Let "false" (v, _) -> (v <> "false")
+
+    /// Whether <c>[&lt;CompilerMessage(..., IsHidden = true)&gt;]</c> hides the symbol.
+    let isCompilerHidden (sym: FSharpSymbol) =
+        let attribs =
+            match sym with
+            | :? FSharpMemberOrFunctionOrValue as mfv -> mfv.Attributes :> FSharpAttribute seq
+            | :? FSharpEntity as ent -> ent.Attributes :> FSharpAttribute seq
+            | _ -> Seq.empty
+
+        attribs
+        |> Seq.exists (fun a ->
+            a.AttributeType.FullName = "Microsoft.FSharp.Core.CompilerMessageAttribute"
+            && a.NamedArguments
+               |> Seq.exists (fun (_, name, _, value) -> name = "IsHidden" && (value :?> bool) = true))
+
+    /// Whether a page is generated for an entity. Links are resolved while the doc comments are read, so
+    /// this has to be known for every entity up front, from the raw comment instead of the parsed one.
+    let entityHasPage publicOnly mdcomments (xmlMemberMap: IDictionary<string, XElement>) (entity: FSharpEntity) =
+        let isExcluded (entity: FSharpEntity) =
+            let cmds = Dictionary<string, string>() :> IDictionary<_, _>
+
+            match xmlMemberMap.TryGetValue(getXmlDocSigForType entity) with
+            | false, _ -> ()
+            | true, el ->
+                let summary = el.Element(XName.Get "summary")
+
+                if isNull summary || not mdcomments then
+                    for name in [ "exclude"; "omit" ] do
+                        for e in el.Elements(XName.Get name) do
+                            cmds.[name] <- e.Value
+
+                if not (isNull summary) then
+                    if not mdcomments && summary.Value.Contains("<exclude", StringComparison.Ordinal) then
+                        cmds.["exclude"] <- ""
+
+                    for line in removeSpaces summary.Value do
+                        findCommand (line, MarkdownRange.zero)
+                        |> Option.iter (fun (k, v) -> cmds.[k] <- v)
+
+            isExcludedByCommands cmds || isCompilerHidden entity
+
+        let isAccessible (entity: FSharpEntity) =
+            not publicOnly || entity.Accessibility.IsPublic
+
+        // The declaring entity of a type or module in a namespace is that namespace, or None.
+        let tryParentModuleOrType (entity: FSharpEntity) =
+            entity.DeclaringEntity |> Option.filter (fun parent -> not parent.IsNamespace)
+
+        // An entity is only reached through its parent modules. The one parent that may be excluded is a
+        // top level module: the model still collects what is nested in it.
+        let rec isReachable (entity: FSharpEntity) =
+            match tryParentModuleOrType entity with
+            | None -> true
+            | Some parent ->
+                parent.IsFSharpModule
+                && isAccessible parent
+                && ((tryParentModuleOrType parent).IsNone || not (isExcluded parent))
+                && isReachable parent
+
+        isAccessible entity && not (isExcluded entity) && isReachable entity
+
     /// Reads XML documentation comments and calls the specified function
     /// to parse the rest of the entity, unless [omit] command is set.
     /// The function is called with category name, commands & comment.
@@ -688,26 +766,7 @@ module internal SymbolReader =
                      with _ ->
                          Int32.MaxValue)
 
-            let exclude =
-                match cmds with
-                | Command "omit" v
-                | Command "exclude" v
-                | Let "false" (v, _) -> (v <> "false")
-
-            let isCompilerHidden =
-                let attribs =
-                    match sym with
-                    | :? FSharpMemberOrFunctionOrValue as mfv -> mfv.Attributes :> FSharpAttribute seq
-                    | :? FSharpEntity as ent -> ent.Attributes :> FSharpAttribute seq
-                    | _ -> Seq.empty
-
-                attribs
-                |> Seq.exists (fun a ->
-                    a.AttributeType.FullName = "Microsoft.FSharp.Core.CompilerMessageAttribute"
-                    && a.NamedArguments
-                       |> Seq.exists (fun (_, name, _, value) -> name = "IsHidden" && (value :?> bool) = true))
-
-            let exclude = exclude || isCompilerHidden
+            let exclude = isExcludedByCommands cmds || isCompilerHidden sym
 
             try
                 Some(f cat catindex exclude cmds comment, nsdocs)
@@ -1231,30 +1290,12 @@ module internal SymbolReader =
         let entities, nsdocs = readEntities ctx entities
         ApiDocNamespace(stripMicrosoft ns, entities, ctx.Substitutions, nsdocs)
 
-    /// Reads an entire <see cref="FSharpAssembly"/>, loading its XML documentation file
-    /// and returning the assembly name together with the list of documented namespaces.
-    let readAssembly
-        (
-            assembly: FSharpAssembly,
-            publicOnly,
-            xmlFile: string,
-            substitutions,
-            sourceFolderRepo,
-            urlRangeHighlight,
-            mdcomments,
-            urlMap,
-            codeFormatCompilerArgs,
-            warn,
-            showInheritedMembers,
-            typeConstraintDisplayMode
-        ) =
-        let assemblyName = AssemblyName(assembly.QualifiedName)
-
-        // Read in the supplied XML file, map its name attributes to document text
+    /// Loads an XML documentation file, mapping the name of each member to its element.
+    let readXmlMemberMap (xmlFile: string) =
         let doc = XDocument.Load(xmlFile)
 
         // don't use 'dict' to allow the dictionary to be mutated later on
-        let xmlMemberMap = Dictionary()
+        let xmlMemberMap = Dictionary<string, XElement>()
 
         for key, value in
             [
@@ -1275,6 +1316,28 @@ module internal SymbolReader =
                 logger.Warnf "Duplicate documentation for '%s', one will be ignored!" key
 
             xmlMemberMap.[key] <- value
+
+        xmlMemberMap :> IDictionary<_, _>
+
+    /// Reads an entire <see cref="FSharpAssembly"/> with the members of its XML documentation file,
+    /// returning the assembly name together with the list of documented namespaces.
+    let readAssembly
+        (
+            assembly: FSharpAssembly,
+            publicOnly,
+            xmlFile: string,
+            xmlMemberMap: IDictionary<string, XElement>,
+            substitutions,
+            sourceFolderRepo,
+            urlRangeHighlight,
+            mdcomments,
+            urlMap,
+            codeFormatCompilerArgs,
+            warn,
+            showInheritedMembers,
+            typeConstraintDisplayMode
+        ) =
+        let assemblyName = AssemblyName(assembly.QualifiedName)
 
         // Code formatting agent & options used when processing inline code snippets in comments
         let asmPath = Path.GetDirectoryName(defaultArg assembly.FileName xmlFile)

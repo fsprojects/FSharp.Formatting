@@ -2,6 +2,7 @@
 module ApiDocs.Tests
 
 open System
+open System.Text.RegularExpressions
 open FsUnit
 open System.IO
 open NUnit.Framework
@@ -411,6 +412,197 @@ let ``ApiDocs shows overloads as a group and generates a page for them`` (format
         countOccurrences "<a name=\"Compute-2\"></a>" entityText |> shouldEqual 1
         countOccurrences "<a name=\"Add\"></a>" addPageText |> shouldEqual 1
         countOccurrences "<a name=\"Add-2\"></a>" addPageText |> shouldEqual 1
+
+[<Test>]
+let ``Every code snippet on an API page has tool tips of its own`` () =
+    let library = testBin </> "TestLib3.dll" |> fullpath
+    let files = generateApiDocs [ library ] OutputFormat.Html false "TestLib3-snippet-tips"
+    let page = files.["fslib-twoexamples.html"]
+
+    let tips =
+        Regex.Matches(page, "<div popover class=\"fsdocs-tip\" id=\"([^\"]+)\">(.*?)</div>", RegexOptions.Singleline)
+        |> Seq.map (fun m -> m.Groups.[1].Value, m.Groups.[2].Value)
+        |> Seq.toList
+
+    tips |> List.map fst |> List.distinct |> shouldEqual (List.map fst tips)
+
+    // The tool tip of a member repeats the docs of its parameters and result, but not their tips
+    for name in [ "paramSample"; "returnSample" ] do
+        Regex.Matches(page, $"<span[^>]*class=\"id\">%s{name}<").Count |> shouldEqual 2
+
+        Regex.Matches(page, $"<span data-fsdocs-tip=[^>]*class=\"id\">%s{name}<").Count
+        |> shouldEqual 1
+
+    // The token in each example points at the tip that describes it
+    for name in [ "firstExample"; "secondExample" ] do
+        let trigger = Regex.Match(page, $"data-fsdocs-tip=\"([^\"]+)\"[^>]*>%s{name}<")
+        trigger.Success |> shouldEqual true
+
+        tips
+        |> List.find (fun (id, _) -> id = trigger.Groups.[1].Value)
+        |> snd
+        |> shouldContainText name
+
+[<Test>]
+[<TestCaseSource("formats")>]
+let ``A type with an attribute argument the compiler cannot represent keeps its page`` (format: OutputFormat) =
+    let library = testBin </> "TestLib3.dll" |> fullpath
+    let files = generateApiDocs [ library ] format false "TestLib3-attribute-argument"
+
+    files.[(sprintf "fslib-withtypeargument.%s" format.Extension)]
+    |> shouldContainText "A type with a type as an attribute argument"
+
+[<Test>]
+[<TestCaseSource("formats")>]
+let ``Nothing links to a type without a page`` (format: OutputFormat) =
+    let library = testBin </> "TestLib3.dll" |> fullpath
+    let files = generateApiDocs [ library ] format false "TestLib3-no-page"
+
+    files.ContainsKey(sprintf "fslib-typewithoutpage.%s" format.Extension)
+    |> shouldEqual false
+
+    files.ContainsKey(sprintf "fslib-compilerhiddentype.%s" format.Extension)
+    |> shouldEqual false
+
+    for KeyValue(_, page) in files do
+        page |> shouldNotContainText "reference/fslib-typewithoutpage"
+        page |> shouldNotContainText "reference/fslib-compilerhiddentype"
+        page |> shouldNotContainText "reference/fslib-excludedmodule-buried"
+
+    let page = files.[(sprintf "fslib-mentionstypewithoutpage.%s" format.Extension)]
+    // The name stays, only the link goes
+    page |> shouldContainText "A type that mentions TypeWithoutPage"
+    page |> shouldContainText "reference/fslib-withtypeargument"
+
+    match format with
+    | OutputFormat.Html ->
+        Regex.IsMatch(page, @"<td>\s*HiddenException\s*</td>") |> shouldEqual true
+        Regex.IsMatch(page, @"<li>\s*HiddenException\s*</li>") |> shouldEqual true
+        Regex.IsMatch(page, @"<li>\s*TypeWithoutPage\s*</li>") |> shouldEqual true
+    | OutputFormat.Markdown ->
+        page |> shouldContainText "HiddenException"
+        Regex.IsMatch(page, @"\* HiddenException") |> shouldEqual true
+        Regex.IsMatch(page, @"\* TypeWithoutPage") |> shouldEqual true
+
+    // What is nested in an excluded top level module has a page, so the links stay
+    page |> shouldContainText "reference/fslib-excludedmodule-inexcludedmodule"
+    page |> shouldContainText "reference/fslib-excludedmodule-deep-indeep"
+
+[<Test>]
+[<TestCaseSource("formats")>]
+let ``An unresolved reference shows its name without a link`` (format: OutputFormat) =
+    let library = testBin </> "TestLib3.dll" |> fullpath
+    let files = generateApiDocs [ library ] format false "TestLib3-unresolved"
+    let page = files.[(sprintf "fslib-unresolvedreferences.%s" format.Extension)]
+
+    for name in [ "MissingInline"; "MissingSeeAlso"; "MissingException" ] do
+        page |> shouldContainText name
+
+    page |> shouldNotContainText "!:"
+
+    Regex.IsMatch(page, "dotnet/api/[^\") ]*missing", RegexOptions.IgnoreCase)
+    |> shouldEqual false
+
+[<Test>]
+let ``Links agree with the pages that are generated`` ([<Values(true, false)>] publicOnly: bool) =
+    let libraries =
+        [
+            "AttributesTestLib"
+            "FsLib1"
+            "FsLib2"
+            "TestLib1"
+            "TestLib2"
+            "TestLib3"
+            "crefLib1"
+            "crefLib2"
+            "csharpSupport"
+        ]
+        |> List.map (fun name -> testBin </> (name + ".dll") |> fullpath)
+
+    let output = getOutputDir OutputFormat.Html $"links-agree-%b{publicOnly}"
+
+    let inputs () =
+        [ for library in libraries -> ApiDocInput.FromFile(library, publicOnly = publicOnly) ]
+
+    ApiDocs.GenerateHtml(
+        inputs (),
+        output,
+        collectionName = "Collection",
+        template = docTemplate OutputFormat.Html,
+        substitutions = substitutions,
+        libDirs = [ testBin ],
+        root = "/"
+    )
+    |> ignore
+
+    let model =
+        ApiDocs.GenerateModel(
+            inputs (),
+            collectionName = "Collection",
+            substitutions = substitutions,
+            libDirs = [ testBin ],
+            root = "/"
+        )
+
+    let withoutLink =
+        [
+            for info in model.EntityInfos do
+                match model.Resolver.TryResolveEntity info.Entity.Symbol with
+                | Some(CrefReference.Internal _) -> ()
+                | _ -> info.Entity.UrlBaseName
+        ]
+
+    withoutLink |> shouldEqual []
+
+    let pages =
+        Directory.GetFiles(output </> "reference", "*.html")
+        |> Array.map Path.GetFileName
+        |> Set.ofArray
+
+    let deadLinks =
+        [
+            for file in Directory.GetFiles(output </> "reference", "*.html") do
+                for link in Regex.Matches(File.ReadAllText file, "href=\"/reference/([^\"#]+)") do
+                    if not (pages.Contains link.Groups.[1].Value) then
+                        Path.GetFileName file, link.Groups.[1].Value
+        ]
+
+    deadLinks |> List.distinct |> shouldEqual []
+
+[<Test>]
+let ``The search index only holds what the pages show`` () =
+    let library = testBin </> "TestLib3.dll" |> fullpath
+
+    let model =
+        ApiDocs.GenerateModel(
+            [ ApiDocInput.FromFile(library) ],
+            collectionName = "Collection",
+            substitutions = substitutions,
+            libDirs = [ root ]
+        )
+
+    let titles = ApiDocs.SearchIndexEntriesForModel model |> Array.map (fun e -> e.title)
+
+    titles |> Array.contains "MentionsTypeWithoutPage.Visible" |> shouldEqual true
+    titles |> Array.contains "OverloadedCalculator Constructor" |> shouldEqual true
+
+    titles
+    |> Array.filter (fun title ->
+        title.Contains ".ctor"
+        || title.StartsWith("TypeWithoutPage", StringComparison.Ordinal)
+        || title.StartsWith("CompilerHiddenType", StringComparison.Ordinal)
+        || title = "MentionsTypeWithoutPage.LeftOut"
+        || title = "MentionsTypeWithoutPage.Outdated")
+    |> shouldEqual [||]
+
+[<Test>]
+let ``The og:url of an API page is the URL of the page`` () =
+    let library = testBin </> "TestLib3.dll" |> fullpath
+    let files = generateApiDocs [ library ] OutputFormat.Html false "TestLib3-og-url"
+
+    for KeyValue(name, page) in files do
+        page |> shouldNotContainText "{{fsdocs-source-basename}}"
+        page |> shouldContainText (sprintf "reference/%s\">" name)
 
 [<Test>]
 [<TestCaseSource("formats")>]

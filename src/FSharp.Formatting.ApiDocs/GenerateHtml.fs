@@ -3,6 +3,7 @@ module internal FSharp.Formatting.ApiDocs.GenerateHtml
 open System
 open System.Collections.Generic
 open System.IO
+open System.Text.RegularExpressions
 open System.Web
 open FSharp.Formatting.Common
 open FSharp.Compiler.Symbols
@@ -11,6 +12,14 @@ open FSharp.Formatting.HtmlModel
 open FSharp.Formatting.HtmlModel.Html
 
 let embed (x: ApiDocHtml) = !!x.HtmlText
+
+/// Embeds docs that the page shows elsewhere as well, without the tool tips of the code in them: the ids
+/// would occur twice.
+let embedWithoutToolTips (x: ApiDocHtml) =
+    let withoutTips =
+        Regex.Replace(x.HtmlText, "<div popover class=\"fsdocs-tip\".*?</div>", "", RegexOptions.Singleline)
+
+    !!(Regex.Replace(withoutTips, "<span data-fsdocs-tip=\"[^\"]+\" data-fsdocs-tip-unique=\"[0-9]+\" ", "<span "))
 
 let fsdocsSummary (x: ApiDocHtml) =
     // the <pre> tag is not allowed inside a <p> tag.
@@ -250,7 +259,7 @@ type HtmlRender(model: ApiDocModel, ?menuTemplateFolder: string) =
                             | None -> ()
                             | Some d ->
                                 !!" - "
-                                embed d
+                                embedWithoutToolTips d
                         ]
 
                         br []
@@ -270,7 +279,7 @@ type HtmlRender(model: ApiDocModel, ?menuTemplateFolder: string) =
 
                 match m.ReturnInfo.ReturnDocs with
                 | None -> ()
-                | Some d -> embed d
+                | Some d -> embedWithoutToolTips d
 
                 br []
             //!! "Signature: "
@@ -385,7 +394,7 @@ type HtmlRender(model: ApiDocModel, ?menuTemplateFolder: string) =
                                 td
                                     []
                                     (match link with
-                                     | None -> []
+                                     | None -> [ !!nm ]
                                      | Some href -> [ a [ Href href ] [ !!nm ] ])
                                 td [] [ embed html ]
                             ]
@@ -404,6 +413,7 @@ type HtmlRender(model: ApiDocModel, ?menuTemplateFolder: string) =
                             li [] [
                                 match link with
                                 | Some href -> a [ Href href ] [ !!nm ]
+                                | None when String.IsNullOrWhiteSpace html.HtmlText -> !!nm
                                 | None -> embed html
                             ]
                     ]
@@ -639,6 +649,8 @@ type HtmlRender(model: ApiDocModel, ?menuTemplateFolder: string) =
 
                 match info.ParentModule with
                 | None -> ()
+                // An excluded module has no page, but what is nested in it does
+                | Some parentModule when parentModule.Exclude -> dt [] [ !!("Parent Module: " + parentModule.Name) ]
                 | Some parentModule ->
                     dt [] [
                         !!"Parent Module: "
@@ -711,6 +723,7 @@ type HtmlRender(model: ApiDocModel, ?menuTemplateFolder: string) =
                             li [] [
                                 match link with
                                 | Some href -> a [ Href href ] [ !!nm ]
+                                | None when String.IsNullOrWhiteSpace html.HtmlText -> !!nm
                                 | None -> embed html
                             ]
                     ]
@@ -1036,13 +1049,23 @@ type HtmlRender(model: ApiDocModel, ?menuTemplateFolder: string) =
 
     member _.Pages(collectionName: string) : (string * (string option -> Substitutions -> string)) list =
 
-        let getSubstitutons parameters toc (content: HtmlElement) pageContentList pageTitle globalParameters =
+        let getSubstitutons
+            (outFile: string)
+            parameters
+            toc
+            (content: HtmlElement)
+            pageContentList
+            pageTitle
+            globalParameters
+            =
             [|
                 yield! parameters
                 yield (ParamKeys.``fsdocs-content``, content.ToString())
                 yield (ParamKeys.``fsdocs-source``, String.Empty)
                 yield (ParamKeys.``fsdocs-tooltips``, String.Empty)
                 yield (ParamKeys.``fsdocs-page-title``, pageTitle)
+                // An API page has no source file: this is the page itself, which og:url is built from
+                yield (ParamKeys.``fsdocs-source-basename``, Path.ChangeExtension(outFile, null))
                 yield (ParamKeys.``fsdocs-page-content-list``, pageContentList)
                 yield (ParamKeys.``fsdocs-meta-tags``, String.Empty)
                 yield! globalParameters
@@ -1058,7 +1081,8 @@ type HtmlRender(model: ApiDocModel, ?menuTemplateFolder: string) =
                 let sections = SectionCollector()
                 let element = content sections
 
-                let substitutions = getSubstitutons parameters toc element sections.Menu pageTitle globalParameters
+                let substitutions =
+                    getSubstitutons outFile parameters toc element sections.Menu pageTitle globalParameters
 
                 SimpleTemplating.RenderWithFileTemplate(substitutions, templateOpt)
 

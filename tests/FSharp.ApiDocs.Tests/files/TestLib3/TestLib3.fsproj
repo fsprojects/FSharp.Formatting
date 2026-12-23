@@ -10,6 +10,7 @@
     <Compile Include="Library3.fs" />
     <Compile Include="UndocumentedModule.fs" />
     <Compile Include="Overloads.fs" />
+    <Compile Include="PageLinks.fs" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="FSharp.Core" />

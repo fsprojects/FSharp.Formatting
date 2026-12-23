@@ -2383,3 +2383,14 @@ let ``ToMd serialises AnchorLink as inline HTML anchor`` () =
     let result = Markdown.ToMd(doc, newline = "\n")
     result |> should contain "<a name=\"my-anchor\"></a>"
     result |> should contain "text"
+
+[<Test>]
+let ``A cref that resolves without a link shows the name as text`` () =
+    let resolver (code: string) =
+        match code with
+        | "cref:T:Known" -> Some("Known", "/known.html")
+        | "cref:T:Hidden" -> Some("Hidden", "")
+        | _ -> None
+
+    Markdown.ToHtml("`cref:T:Known` `cref:T:Hidden` `cref:T:Other`", newline = "\n", crefResolver = resolver)
+    |> should contain "<a href=\"/known.html\">Known</a> Hidden <code>cref:T:Other</code>"

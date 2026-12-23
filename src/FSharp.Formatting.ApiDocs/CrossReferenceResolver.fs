@@ -128,13 +128,30 @@ module internal CrossReferences =
             | None -> ""
             | Some fullName -> sprintf "%s:%s.%s" (getMemberXmlDocsSigPrefix memb) fullName memberName
 
-/// A resolved cross-reference containing the target URL and display name.
+/// A resolved cross-reference: the display name, and where it links to.
+[<RequireQualifiedAccess>]
 type internal CrefReference =
-    {
-        IsInternal: bool
-        ReferenceLink: string
-        NiceName: string
-    }
+    /// A symbol of .NET, FSharp.Core or another library
+    | External of name: string * link: string
+    /// A symbol of this collection
+    | Internal of name: string * link: string
+    /// A symbol of this collection on a page that is not generated, such as that of a type with <c>&lt;exclude/&gt;</c>
+    | WithoutPage of name: string
+
+    member x.Name =
+        match x with
+        | External(name, _)
+        | Internal(name, _)
+        | WithoutPage name -> name
+
+    member x.TryLink =
+        match x with
+        | External(_, link)
+        | Internal(_, link) -> Some link
+        | WithoutPage _ -> None
+
+/// A type or module of this collection. Every one gets a URL base name, also when no page is generated for it.
+type internal RegisteredEntity = { UrlBaseName: string; HasPage: bool }
 
 /// Resolves XML doc <c>cref</c> references to documentation URLs for both internal
 /// (this collection) and external (.NET / FSharp.Core) symbols. Call
@@ -151,9 +168,10 @@ type internal CrossReferenceResolver(root, collectionName, qualify, extensions) 
         |> Seq.toList
 
     let usedNames = Dictionary<_, _>()
-    let registeredSymbolsToUrlBaseName = Dictionary<FSharpSymbol, string>()
+    let registeredEntities = Dictionary<FSharpSymbol, RegisteredEntity>()
     let xmlDocNameToSymbol = Dictionary<string, FSharpSymbol>()
     let niceNameEntityLookup = Dictionary<_, _>()
+    let mutable snippetCount = 0
     let extensions = extensions
 
     /// Generates a unique, filesystem-safe URL base name for the given symbol name by
@@ -191,10 +209,16 @@ type internal CrossReferenceResolver(root, collectionName, qualify, extensions) 
 
     /// Recursively registers an entity and all its nested entities and members so they can
     /// be resolved as cross-references. Assigns a unique URL base name to each entity.
-    let rec registerEntity (entity: FSharpEntity) =
+    /// <c>hasPage</c> tells whether a page is generated for an entity, so nothing links to one that is missing.
+    let rec registerEntity (hasPage: FSharpEntity -> bool) (entity: FSharpEntity) =
         let newName = nameGen (sprintf "%s.%s" entity.AccessPath entity.CompiledName)
 
-        registeredSymbolsToUrlBaseName.[entity] <- newName
+        registeredEntities.[entity] <-
+            {
+                UrlBaseName = newName
+                HasPage = hasPage entity
+            }
+
         let xmlsig = getXmlDocSigForType entity
 
         if (not (System.String.IsNullOrEmpty xmlsig)) then
@@ -207,7 +231,7 @@ type internal CrossReferenceResolver(root, collectionName, qualify, extensions) 
             niceNameEntityLookup.[entity.LogicalName].Add(entity)
 
         for nested in entity.NestedEntities do
-            registerEntity nested
+            registerEntity hasPage nested
 
         // A type abbreviation has no members of its own: the compiler reports the members of the
         // abbreviated type (e.g. System.Tuple.Item1), whose declaring entity is not part of this
@@ -216,11 +240,11 @@ type internal CrossReferenceResolver(root, collectionName, qualify, extensions) 
             for memb in entity.TryGetMembersFunctionsAndValues() do
                 registerMember memb
 
-    /// Returns the previously-assigned URL base name for a registered entity,
+    /// Returns what was registered for an entity,
     /// raising an exception if the entity has not been registered.
-    let getUrlBaseNameForRegisteredEntity (entity: FSharpEntity) =
-        match registeredSymbolsToUrlBaseName.TryGetValue(entity) with
-        | true, v -> v
+    let getRegisteredEntity (entity: FSharpEntity) =
+        match registeredEntities.TryGetValue(entity) with
+        | true, registered -> registered
         | _ ->
             failwithf "The entity %s was not registered before!" (sprintf "%s.%s" entity.AccessPath entity.CompiledName)
 
@@ -349,11 +373,7 @@ type internal CrossReferenceResolver(root, collectionName, qualify, extensions) 
                 | "ListModule" -> "List"
                 | _ -> simple
 
-            {
-                IsInternal = false
-                ReferenceLink = link
-                NiceName = niceName
-            }
+            CrefReference.External(niceName, link)
         else
             let noParen = removeParen fullName
 
@@ -361,34 +381,39 @@ type internal CrossReferenceResolver(root, collectionName, qualify, extensions) 
 
             let link = sprintf "https://learn.microsoft.com/dotnet/api/%s" docs
 
-            {
-                IsInternal = false
-                ReferenceLink = link
-                NiceName = simple
-            }
+            CrefReference.External(simple, link)
 
-    /// Returns the URL for a registered entity within this documentation collection.
-    let internalCrossReference urlBaseName =
-        ApiDocEntity.GetUrl(urlBaseName, root, collectionName, qualify, extensions.InUrl)
+    /// The reference to the page of a registered entity.
+    let pageReference name (registered: RegisteredEntity) =
+        if registered.HasPage then
+            let link = ApiDocEntity.GetUrl(registered.UrlBaseName, root, collectionName, qualify, extensions.InUrl)
+            CrefReference.Internal(name, link)
+        else
+            CrefReference.WithoutPage name
 
-    /// Returns the URL for a specific member of a registered entity within this documentation collection.
-    let internalCrossReferenceForMember entityUrlBaseName (memb: FSharpMemberOrFunctionOrValue) =
-        ApiDocMember.GetUrl(entityUrlBaseName, memb.DisplayName, root, collectionName, qualify, extensions.InUrl)
+    /// The reference to a member on the page of a registered entity.
+    let memberReference name (registered: RegisteredEntity) (memb: FSharpMemberOrFunctionOrValue) =
+        if registered.HasPage then
+            let link =
+                ApiDocMember.GetUrl(
+                    registered.UrlBaseName,
+                    memb.DisplayName,
+                    root,
+                    collectionName,
+                    qualify,
+                    extensions.InUrl
+                )
+
+            CrefReference.Internal(name, link)
+        else
+            CrefReference.WithoutPage name
 
     /// Tries to resolve a cross-reference for an FSharpEntity; returns an internal link if the entity
     /// was registered, otherwise falls back to an external documentation link.
     let tryResolveCrossReferenceForEntity (entity: FSharpEntity) =
-        match registeredSymbolsToUrlBaseName.TryGetValue(entity) with
-        | true, _v ->
-            let urlBaseName = getUrlBaseNameForRegisteredEntity entity
-
-            Some
-                {
-                    IsInternal = true
-                    ReferenceLink = internalCrossReference urlBaseName
-                    NiceName = entity.LogicalName
-                }
-        | _ ->
+        match registeredEntities.TryGetValue(entity) with
+        | true, registered -> Some(pageReference entity.LogicalName registered)
+        | false, _ ->
             match entity.TryFullName with
             | None ->
                 // F# postfix generic type abbreviations such as 'list', 'option', 'voption'
@@ -422,28 +447,14 @@ type internal CrossReferenceResolver(root, collectionName, qualify, extensions) 
         assert (typeXmlSig.StartsWith("T:", StringComparison.Ordinal))
 
         match xmlDocNameToSymbol.TryGetValue(typeXmlSig) with
-        | true, (:? FSharpEntity as entity) ->
-            let urlBaseName = getUrlBaseNameForRegisteredEntity entity
-
-            {
-                IsInternal = true
-                ReferenceLink = internalCrossReference urlBaseName
-                NiceName = entity.DisplayName
-            }
+        | true, (:? FSharpEntity as entity) -> pageReference entity.DisplayName (getRegisteredEntity entity)
         | _ ->
             let typeName = typeXmlSig.Substring(2)
 
             match niceNameEntityLookup.TryGetValue(typeName) with
             | true, entities ->
                 match Seq.toList entities with
-                | entity :: _rest ->
-                    let urlBaseName = getUrlBaseNameForRegisteredEntity entity
-
-                    {
-                        IsInternal = true
-                        ReferenceLink = internalCrossReference urlBaseName
-                        NiceName = entity.DisplayName
-                    }
+                | entity :: _rest -> pageReference entity.DisplayName (getRegisteredEntity entity)
                 | _ -> failwith "unreachable"
             | _ ->
                 // The cref might be a member reference of form "Type.Member" that was
@@ -468,23 +479,13 @@ type internal CrossReferenceResolver(root, collectionName, qualify, extensions) 
                     match tryFindEntities () with
                     | Some(entities, displayTypeName) ->
                         let entity = entities.[0]
-                        let urlBaseName = getUrlBaseNameForRegisteredEntity entity
 
                         entity.MembersFunctionsAndValues
                         |> Seq.tryFind (fun mfv -> mfv.DisplayName = memberPart)
                         |> function
                             | Some mfv ->
-                                {
-                                    IsInternal = true
-                                    ReferenceLink = internalCrossReferenceForMember urlBaseName mfv
-                                    NiceName = displayTypeName + "." + memberPart
-                                }
-                            | None ->
-                                {
-                                    IsInternal = true
-                                    ReferenceLink = internalCrossReference urlBaseName
-                                    NiceName = displayTypeName + "." + memberPart
-                                }
+                                memberReference (displayTypeName + "." + memberPart) (getRegisteredEntity entity) mfv
+                            | None -> pageReference (displayTypeName + "." + memberPart) (getRegisteredEntity entity)
                     | None ->
                         // A reference to something external, currently assumed to be in .NET
                         let simple = getMemberName 1 false typeName
@@ -500,14 +501,9 @@ type internal CrossReferenceResolver(root, collectionName, qualify, extensions) 
         match mfv.DeclaringEntity with
         | None -> failwith $"%s{mfv.DisplayName} does not have a DeclaringEntity"
         | Some declaringEntity ->
-            match registeredSymbolsToUrlBaseName.TryGetValue(declaringEntity) with
-            | true, entityUrlBaseName ->
-                {
-                    IsInternal = true
-                    ReferenceLink = internalCrossReferenceForMember entityUrlBaseName mfv
-                    NiceName = declaringEntity.DisplayName + "." + mfv.DisplayName
-                }
-            | _ ->
+            match registeredEntities.TryGetValue(declaringEntity) with
+            | true, registered -> memberReference (declaringEntity.DisplayName + "." + mfv.DisplayName) registered mfv
+            | false, _ ->
                 // The declaring entity is not part of this documentation set (e.g. a member of
                 // System.Tuple reached through a type abbreviation), so link externally instead.
                 let typeName = defaultArg declaringEntity.TryFullName declaringEntity.DisplayName
@@ -535,8 +531,6 @@ type internal CrossReferenceResolver(root, collectionName, qualify, extensions) 
 
                 match xmlDocNameToSymbol.TryGetValue(typeXmlSig) with
                 | true, (:? FSharpEntity as entity) ->
-                    let urlBaseName = getUrlBaseNameForRegisteredEntity entity
-
                     // See if we find the member that was intended, otherwise default to containing entity
                     tryGetShortMemberNameFromMemberName memberName
                     |> Option.bind (fun shortName ->
@@ -545,12 +539,11 @@ type internal CrossReferenceResolver(root, collectionName, qualify, extensions) 
                     |> function
                         | Some mb -> Some(mfvToCref mb)
                         | None ->
-                            Some
-                                {
-                                    IsInternal = true
-                                    ReferenceLink = internalCrossReference urlBaseName
-                                    NiceName = getMemberName 2 entity.HasFSharpModuleSuffix memberName
-                                }
+                            Some(
+                                pageReference
+                                    (getMemberName 2 entity.HasFSharpModuleSuffix memberName)
+                                    (getRegisteredEntity entity)
+                            )
 
                 | _ ->
                     // The full XML sig lookup failed; try niceNameEntityLookup with the simple type name
@@ -577,7 +570,6 @@ type internal CrossReferenceResolver(root, collectionName, qualify, extensions) 
                     match tryFindEntityBySimpleName () with
                     | Some entities ->
                         let entity = entities.[0]
-                        let urlBaseName = getUrlBaseNameForRegisteredEntity entity
 
                         tryGetShortMemberNameFromMemberName memberName
                         |> Option.bind (fun shortName ->
@@ -586,12 +578,11 @@ type internal CrossReferenceResolver(root, collectionName, qualify, extensions) 
                         |> function
                             | Some mb -> Some(mfvToCref mb)
                             | None ->
-                                Some
-                                    {
-                                        IsInternal = true
-                                        ReferenceLink = internalCrossReference urlBaseName
-                                        NiceName = getMemberName 2 entity.HasFSharpModuleSuffix memberName
-                                    }
+                                Some(
+                                    pageReference
+                                        (getMemberName 2 entity.HasFSharpModuleSuffix memberName)
+                                        (getRegisteredEntity entity)
+                                )
                     | None ->
                         // A reference to something external, currently assumed to be in .NET
                         let simple = getMemberName 2 false memberName
@@ -616,20 +607,13 @@ type internal CrossReferenceResolver(root, collectionName, qualify, extensions) 
             | true, entities ->
                 match Seq.toList entities with
                 | entity :: _ ->
-                    let urlBaseName = getUrlBaseNameForRegisteredEntity entity
-
                     entity.MembersFunctionsAndValues
                     |> Seq.tryFind (fun mfv -> mfv.DisplayName = memberPart)
                     |> function
                         | Some mfv -> Some(mfvToCref mfv)
                         | None ->
                             // Fall back to linking to the type page
-                            Some
-                                {
-                                    IsInternal = true
-                                    ReferenceLink = internalCrossReference urlBaseName
-                                    NiceName = typePart + "." + memberPart
-                                }
+                            Some(pageReference (typePart + "." + memberPart) (getRegisteredEntity entity))
                 | _ -> None
             | _ -> None
         else
@@ -637,15 +621,7 @@ type internal CrossReferenceResolver(root, collectionName, qualify, extensions) 
             match niceNameEntityLookup.TryGetValue(baseName) with
             | true, entities ->
                 match Seq.toList entities with
-                | entity :: _ ->
-                    let urlBaseName = getUrlBaseNameForRegisteredEntity entity
-
-                    Some
-                        {
-                            IsInternal = true
-                            ReferenceLink = internalCrossReference urlBaseName
-                            NiceName = entity.DisplayName
-                        }
+                | entity :: _ -> Some(pageReference entity.DisplayName (getRegisteredEntity entity))
                 | _ -> None
             | _ -> None
 
@@ -673,16 +649,23 @@ type internal CrossReferenceResolver(root, collectionName, qualify, extensions) 
                 None
 
     /// Registers an entity (and all its nested entities and members) so that cross-references to it can be resolved.
-    member _.RegisterEntity entity = registerEntity entity
+    /// An entity for which <paramref name="hasPage"/> returns <c>false</c> resolves without a link.
+    member _.RegisterEntity(entity, hasPage) = registerEntity hasPage entity
+
+    /// Returns the prefix for the tool tip ids of the next code snippet. One page shows the snippets of
+    /// many doc comments, each formatted on its own, so every snippet needs a prefix of its own.
+    member _.NextToolTipPrefix() =
+        snippetCount <- snippetCount + 1
+        sprintf "fs%d-" snippetCount
 
     /// Returns the URL base name that was assigned to the given registered entity.
     member _.ResolveUrlBaseNameForEntity entity =
-        getUrlBaseNameForRegisteredEntity entity
+        (getRegisteredEntity entity).UrlBaseName
 
     /// Returns the URL base name for the entity if it has been registered, or <c>None</c>.
     member _.TryResolveUrlBaseNameForEntity(entity: FSharpEntity) =
-        match registeredSymbolsToUrlBaseName.TryGetValue(entity) with
-        | true, v -> Some v
+        match registeredEntities.TryGetValue(entity) with
+        | true, v -> Some v.UrlBaseName
         | _ -> None
 
     /// Tries to resolve an <see cref="T:FSharp.Compiler.Symbols.FSharpEntity"/> to a cross-reference,
@@ -693,5 +676,7 @@ type internal CrossReferenceResolver(root, collectionName, qualify, extensions) 
     /// Returns <c>true</c> if the given cref resolves to an entity within this documentation collection.
     member x.IsLocal cref =
         match x.ResolveCref(cref) with
+        | Some(CrefReference.Internal _)
+        | Some(CrefReference.WithoutPage _) -> true
+        | Some(CrefReference.External _)
         | None -> false
-        | Some r -> r.IsInternal
