@@ -125,27 +125,31 @@ When you override a variable, use `light-dark(light-value, dark-value)` to suppl
 
 The API documentation uses a set of fixed CSS classes:
 
-| CSS class                | Corresponding Content                   |  
-|:-------------------------|:----------------------------------------|
-| `.fsdocs-tip`            | generated tooltips                      |  
-| `.fsdocs-xmldoc`         | generated xmldoc sections               |
-| `.fsdocs-member-list`    | generated member lists (tables)         |
-| `.fsdocs-member-usage`   | usage in generated member lists         |
-| `.fsdocs-member-tooltip` | tooltips in generated member lists      |
-| `.fsdocs-member-xmldoc`  | documentation in generated member lists |
-| `.fsdocs-entity-list`    | generated entity lists                  |
-| `.fsdocs-entity-name`    | generated entity lists                  |
-| `.fsdocs-entity-xmldoc`  | documentation in generated entity lists |
-| `.fsdocs-exception-list` | generated exception lists               |
-| `.fsdocs-summary`        | the 'summary' section of an XML doc     |
-| `.fsdocs-remarks`        | the 'remarks' section of an XML doc     |
-| `.fsdocs-params`         | the 'parameters' section of an XML doc  |
-| `.fsdocs-param`          | a 'parameter' section of an XML doc     |
-| `.fsdocs-param-name`     | a 'parameter' name of an XML doc        |
-| `.fsdocs-returns`        | the 'returns' section of an XML doc     |
-| `.fsdocs-example`        | the 'example' section of an XML doc     |
-| `.fsdocs-note`           | the 'notes' section of an XML doc       |
-| `.fsdocs-para`           | a paragraph of an XML doc               |
+| CSS class                    | Corresponding Content                      |
+|:-----------------------------|:-------------------------------------------|
+| `.fsdocs-tip`                | generated tooltips                         |
+| `.fsdocs-xmldoc`             | generated xmldoc sections                  |
+| `.fsdocs-member-list`        | generated member lists (tables)            |
+| `.fsdocs-member-usage`       | usage in generated member lists            |
+| `.member-tooltip`            | tooltips in generated member lists         |
+| `.fsdocs-member-kind`        | "constructor" in a member tooltip          |
+| `.fsdocs-usage-param`        | a parameter in usage text                  |
+| `.fsdocs-usage-params-wide`  | a long parameter list in usage text        |
+| `.fsdocs-member-xmldoc`      | documentation in generated member lists    |
+| `.fsdocs-overload-continued` | second and later rows of an overload group |
+| `.fsdocs-entity-list`        | generated entity lists                     |
+| `.fsdocs-entity-name`        | generated entity lists                     |
+| `.fsdocs-entity-xmldoc`      | documentation in generated entity lists    |
+| `.fsdocs-exception-list`     | generated exception lists                  |
+| `.fsdocs-summary`            | the 'summary' section of an XML doc        |
+| `.fsdocs-remarks`            | the 'remarks' section of an XML doc        |
+| `.fsdocs-params`             | the 'parameters' section of an XML doc     |
+| `.fsdocs-param`              | a 'parameter' section of an XML doc        |
+| `.fsdocs-param-name`         | a 'parameter' name of an XML doc           |
+| `.fsdocs-returns`            | the 'returns' section of an XML doc        |
+| `.fsdocs-example`            | the 'example' section of an XML doc        |
+| `.fsdocs-note`               | the 'notes' section of an XML doc          |
+| `.fsdocs-para`               | a paragraph of an XML doc                  |
 
 Some generated elements are given specific HTML ids:
 

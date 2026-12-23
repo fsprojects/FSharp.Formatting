@@ -74,6 +74,7 @@ If you wrote your own search script, put the value of `data-root` on the `<html>
 - `PageContentList.mkPageContentMenu` also returns the HTML of the page, with markers the menu needs. Render that HTML
   instead of your original.
 - `ToolTipSpan` has a new `Token` case to handle in your pattern matches.
+- `ApiDocMemberDetails` has a new `usageName` field after `usageHtml`. Add it where you create or match on this type.
 - Log messages are off by default. Call `Logging.UseConsole` to see them.
 
 ### What your readers will notice

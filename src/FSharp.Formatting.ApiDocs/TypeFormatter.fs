@@ -43,7 +43,13 @@ module internal TypeFormatter =
         let html = code [] [ html ]
 
         ApiDocHtml(
-            html.ToString().Replace(" ", "").Replace("\n", "").Replace("\r", "").Replace("<ahref", "<a href"),
+            html
+                .ToString()
+                .Replace(" ", "")
+                .Replace("\n", "")
+                .Replace("\r", "")
+                .Replace("<ahref", "<a href")
+                .Replace("<spanclass", "<span class"),
             None
         )
 
@@ -281,6 +287,32 @@ module internal TypeFormatter =
                 formatTypeWithPrecAsHtml ctx 2 argType
             ]
 
+    /// A parameter list longer than this is shown one parameter per line, the width at which a
+    /// signature in a snippet tool tip is laid out over several lines.
+    [<Literal>]
+    let private ParameterListWidth = 80
+
+    /// Formats the names in one argument group as HTML. Each name and the comma after it go in a
+    /// `fsdocs-usage-param` span, so the stylesheet can keep the `?` of an optional parameter with its
+    /// name. A group wider than <see cref="ParameterListWidth"/> is wrapped in a
+    /// `fsdocs-usage-params-wide` span, which the stylesheet shows one parameter per line. The text
+    /// stays the same either way.
+    let private formatParameterNamesAsHtml (argNames: string list) =
+        let last = List.length argNames - 1
+
+        let parameters =
+            argNames
+            |> List.mapi (fun i argName ->
+                span [ Class "fsdocs-usage-param" ] [ !!(if i < last then argName + "," else argName) ])
+            |> List.sepWith !!"&#32;"
+
+        let width = argNames |> List.sumBy (fun argName -> argName.Length + 2)
+
+        if width > ParameterListWidth then
+            span [ Class "fsdocs-usage-params-wide" ] parameters
+        else
+            span [] parameters
+
     /// Formats the full curried argument list for a member or function as HTML,
     /// parenthesising argument groups as appropriate.
     let formatCurriedArgsUsageAsHtml preferNoParens isItemIndexer curriedArgs =
@@ -295,9 +327,9 @@ module internal TypeFormatter =
                     match argTuple with
                     | [] -> !!"()"
                     | [ argName ] when argName = "()" -> !!"()"
-                    | [ argName ] when preferNoParens -> !!argName
+                    | [ argName ] when preferNoParens -> formatParameterNamesAsHtml [ argName ]
                     | args ->
-                        let argText = args |> List.map (!!) |> Html.sepWith ",&#32;"
+                        let argText = formatParameterNamesAsHtml args
 
                         if isItemIndexer then argText else bracketHtml argText
 
