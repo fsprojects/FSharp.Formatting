@@ -148,13 +148,17 @@ type HtmlRender(model: ApiDocModel, ?menuTemplateFolder: string) =
         uniqueNumber <- uniqueNumber + 1
         uniqueNumber
 
+    /// Code that shows `tip` on hover, or plain code when there is nothing to show.
     let codeWithToolTip content tip =
         div [] [
-            let id = UniqueID().ToString()
+            if List.isEmpty tip then
+                code [] content
+            else
+                let id = UniqueID().ToString()
 
-            code [ Custom("data-fsdocs-tip", id); Custom("data-fsdocs-tip-unique", id) ] content
+                code [ Custom("data-fsdocs-tip", id); Custom("data-fsdocs-tip-unique", id) ] content
 
-            div [ Custom("popover", ""); Class "fsdocs-tip"; Id id ] tip
+                div [ Custom("popover", ""); Class "fsdocs-tip"; Id id ] [ div [ Class "member-tooltip" ] tip ]
         ]
 
     let sourceLink url =
@@ -230,80 +234,91 @@ type HtmlRender(model: ApiDocModel, ?menuTemplateFolder: string) =
             model.FileExtensions.InUrl
             group
 
-    let memberTooltip (m: ApiDocMember) =
+    /// The parts of a member its tool tip shows below the name. Empty when there are none.
+    let memberTooltipDetails (m: ApiDocMember) =
         [
-            div [ Class "member-tooltip" ] [
-                !!"Full Usage: "
-                embed m.UsageHtml
+            if not m.Parameters.IsEmpty then
+                !!"Parameters: "
+
+                ul [] [
+                    for p in m.Parameters do
+                        span [] [
+                            b [] [ !!p.ParameterNameText ]
+                            !!":"
+                            embed p.ParameterType
+                            match p.ParameterDocs with
+                            | None -> ()
+                            | Some d ->
+                                !!" - "
+                                embed d
+                        ]
+
+                        br []
+                ]
+
                 br []
-                br []
-                if not m.Parameters.IsEmpty then
-                    !!"Parameters: "
+            match m.ReturnInfo.ReturnType with
+            | None -> ()
+            | Some(_, rty) ->
+                span [] [
+                    !!(if m.Kind <> ApiDocMemberKind.RecordField then
+                           "Returns: "
+                       else
+                           "Field type: ")
+                    embed rty
+                ]
 
-                    ul [] [
-                        for p in m.Parameters do
-                            span [] [
-                                b [] [ !!p.ParameterNameText ]
-                                !!":"
-                                embed p.ParameterType
-                                match p.ParameterDocs with
-                                | None -> ()
-                                | Some d ->
-                                    !!" - "
-                                    embed d
-                            ]
-
-                            br []
-                    ]
-
-                    br []
-                match m.ReturnInfo.ReturnType with
+                match m.ReturnInfo.ReturnDocs with
                 | None -> ()
-                | Some(_, rty) ->
-                    span [] [
-                        !!(if m.Kind <> ApiDocMemberKind.RecordField then
-                               "Returns: "
-                           else
-                               "Field type: ")
-                        embed rty
-                    ]
+                | Some d -> embed d
 
-                    match m.ReturnInfo.ReturnDocs with
-                    | None -> ()
-                    | Some d -> embed d
+                br []
+            //!! "Signature: "
+            //encode(m.SignatureTooltip)
+            if not m.Modifiers.IsEmpty then
+                !!"Modifiers: "
+                encode (m.FormatModifiers)
+                br []
 
-                    br []
-                //!! "Signature: "
-                //encode(m.SignatureTooltip)
-                if not m.Modifiers.IsEmpty then
-                    !!"Modifiers: "
-                    encode (m.FormatModifiers)
-                    br []
+            // We suppress the display of ill-formatted type parameters for places
+            // where these have not been explicitly declared
+            match m.FormatTypeArguments with
+            | None -> ()
+            | Some v ->
+                !!"Type parameters: "
 
-                // We suppress the display of ill-formatted type parameters for places
-                // where these have not been explicitly declared
-                match m.FormatTypeArguments with
+                if m.TypeConstraintDisplayMode = TypeConstraintDisplayMode.Short then
+                    match m.FormatShortTypeConstraints with
+                    | None -> encode v
+                    | Some c -> encode ($"%s{v} (requires %s{c})")
+                else
+                    encode v
+
+                br []
+
+            if m.TypeConstraintDisplayMode = TypeConstraintDisplayMode.Full then
+                match m.FormatTypeConstraints with
                 | None -> ()
                 | Some v ->
-                    !!"Type parameters: "
-
-                    if m.TypeConstraintDisplayMode = TypeConstraintDisplayMode.Short then
-                        match m.FormatShortTypeConstraints with
-                        | None -> encode v
-                        | Some c -> encode ($"%s{v} (requires %s{c})")
-                    else
-                        encode v
-
-                    br []
-
-                if m.TypeConstraintDisplayMode = TypeConstraintDisplayMode.Full then
-                    match m.FormatTypeConstraints with
-                    | None -> ()
-                    | Some v ->
-                        !!"Constraints: "
-                        encode (v)
-            ]
+                    !!"Constraints: "
+                    encode (v)
         ]
+
+    /// The tool tip can cover the usage text it opens from, so it repeats the name, but not the
+    /// parameters. A name on its own adds nothing, so without details there is no tool tip.
+    let memberTooltip (m: ApiDocMember) =
+        match memberTooltipDetails m with
+        | [] -> []
+        | details ->
+            [
+                b [] [ encode m.UsageName ]
+                // a constructor goes by the name of its type, so say which of the two this is
+                if m.Kind = ApiDocMemberKind.Constructor then
+                    span [ Class "fsdocs-member-kind" ] [ !!"constructor" ]
+                br []
+                br []
+                yield! details
+            ]
 
     let memberSummaryAndDetails (m: ApiDocMember) =
         let smry =
@@ -411,8 +426,9 @@ type HtmlRender(model: ApiDocModel, ?menuTemplateFolder: string) =
 
         smry, dtls
 
-    let renderMemberRow (anchor: string) (href: string) (m: ApiDocMember) =
-        tr [] [
+    /// Renders one member as a table row. `usageFooter` goes below the usage text.
+    let renderRow rowProps (usageFooter: HtmlElement list) (anchor: string) (href: string) (m: ApiDocMember) =
+        tr rowProps [
             td [ Class "fsdocs-member-usage" ] [
                 codeWithToolTip
                     [
@@ -421,6 +437,7 @@ type HtmlRender(model: ApiDocModel, ?menuTemplateFolder: string) =
                         p [] [ a [ Id anchor ] [ a [ Href href ] [ embed m.UsageHtml ] ] ]
                     ]
                     (memberTooltip m)
+                yield! usageFooter
             ]
 
             let smry, dtls = memberSummaryAndDetails m
@@ -438,43 +455,33 @@ type HtmlRender(model: ApiDocModel, ?menuTemplateFolder: string) =
             ]
         ]
 
-    let renderOverloadGroupRow (group: ApiDocMemberGroup) =
+    let renderMemberRow anchor href m = renderRow [] [] anchor href m
+
+    /// Renders an overload group as one row per overload, so each description stays next to the
+    /// usage it belongs to. The stylesheet leaves out the divider above a continued row, which
+    /// keeps the group readable as a single entry.
+    let renderOverloadGroupRows (group: ApiDocMemberGroup) =
         let pageUrl = tryOverloadPageUrl group
+        let last = group.Members.Length - 1
 
-        tr [] [
-            td [ Class "fsdocs-member-usage" ] [
-                for (index, m) in List.indexed group.Members do
-                    let anchor = group.AnchorForIndex index
+        [
+            for (index, m) in List.indexed group.Members do
+                let anchor = group.AnchorForIndex index
+                let href = Option.defaultValue "" pageUrl + "#" + anchor
 
-                    let href =
-                        match pageUrl with
-                        | Some url -> url + "#" + anchor
-                        | None -> "#" + anchor
+                let rowProps =
+                    if index = 0 then
+                        []
+                    else
+                        [ Class "fsdocs-overload-continued" ]
 
-                    codeWithToolTip
-                        [ p [] [ a [ Id anchor ] [ a [ Href href ] [ embed m.UsageHtml ] ] ] ]
-                        (memberTooltip m)
+                let usageFooter =
+                    match pageUrl with
+                    | Some url when index = last ->
+                        [ p [] [ a [ Href url; Class "fsdocs-overload-link" ] [ !!"All overloads" ] ] ]
+                    | _ -> []
 
-                match pageUrl with
-                | Some url -> p [] [ a [ Href url; Class "fsdocs-overload-link" ] [ !!"All overloads" ] ]
-                | None -> ()
-            ]
-            td [ Class "fsdocs-member-xmldoc" ] [
-                for m in group.Members do
-                    let smry, dtls = memberSummaryAndDetails m
-
-                    div [ Class "fsdocs-overload" ] [
-                        if List.isEmpty dtls then
-                            smry
-                        elif String.IsNullOrWhiteSpace(m.Comment.Summary.HtmlText) then
-                            div [ Class "fsdocs-member-xmldoc-column" ] [
-                                div [ Class "icon-button-row" ] (sourceLink m.SourceLocation)
-                                yield! dtls
-                            ]
-                        else
-                            details [] ((summary [] [ smry ]) :: dtls)
-                    ]
-            ]
+                renderRow rowProps usageFooter anchor href m
         ]
 
     let renderMembers (sections: SectionCollector) sectionId header tableHeader (members: ApiDocMember list) =
@@ -492,7 +499,7 @@ type HtmlRender(model: ApiDocModel, ?menuTemplateFolder: string) =
                     tbody [] [
                         for group in ApiDocMemberGroup.Group members do
                             if group.IsOverloadGroup then
-                                yield renderOverloadGroupRow group
+                                yield! renderOverloadGroupRows group
                             else
                                 for m in group.Members do
                                     yield renderMemberRow m.Name ("#" + m.Name) m
@@ -1110,7 +1117,7 @@ type HtmlRender(model: ApiDocModel, ?menuTemplateFolder: string) =
                 page outFile info.Entity.Substitutions toc content pageTitle
 
             // One page per overload group, listing every overload in full. The entity page shows
-            // the group as a single entry linking here (see renderOverloadGroupRow).
+            // the group as a single entry linking here (see renderOverloadGroupRows).
             for info in model.EntityInfos do
                 for group in Categorise.overloadGroupsForEntity info.Entity do
                     let content sections =

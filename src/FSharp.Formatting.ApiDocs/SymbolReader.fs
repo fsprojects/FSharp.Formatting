@@ -171,108 +171,56 @@ module internal SymbolReader =
             | [ [] ] when (v.IsProperty && v.HasGetterMethod) -> !!""
             | _ -> formatCurriedArgsUsageAsHtml preferNoParens isItemIndexer argInfos
 
-        let usageHtml =
+        let enclosingName = v.ApparentEnclosingEntity |> Option.map _.DisplayName
 
+        let isOperator =
+            customOpName.IsNone
+            && not v.IsInstanceMember
+            && PrettyNaming.IsLogicalOpName v.CompiledName
+
+        // The name the way the usage text writes it. The tool tip of the member shows it too.
+        let usageName =
             match v.IsMember, v.IsInstanceMember, v.LogicalName, v.DisplayName, customOpName with
             // Constructors
-            | _, _, ".ctor", _, _ ->
-                span
-                    []
-                    [
-                        match v.ApparentEnclosingEntity with
-                        | None -> ()
-                        | Some aee -> !!aee.DisplayName
-                        fullArgUsage
-                    ]
-
-            // Indexers
-            | _, true, _, "Item", _ -> span [] [ !!"this["; fullArgUsage; !!"]" ]
-
+            | _, _, ".ctor", name, _ -> Option.defaultValue name enclosingName
             // Custom operators
-            | _, _, _, _, Some name ->
-                span
-                    []
-                    [
-                        !!name
-                        if preferNoParens then
-                            !!"&#32;"
-                            fullArgUsage
-                    ]
-
+            | _, _, _, _, Some name when not isItemIndexer -> name
             // op_XYZ operators
-            | _, false, _, name, _ when PrettyNaming.IsLogicalOpName v.CompiledName ->
-                match argInfos with
-                // binary operators (taking a tuple)
-                | [ [ x; y ] ]
-                // binary operators (curried, like in FSharp.Core.Operators)
-                | [ [ x ]; [ y ] ] ->
-                    let left = formatArgUsageAsHtml 0 x
-
-                    let nm = PrettyNaming.ConvertValLogicalNameToDisplayNameCore v.CompiledName
-
-                    let right = formatArgUsageAsHtml 1 y
-
-                    span [] [ left; !!"&#32;"; encode nm; !!"&#32;"; right ]
-
-                // unary operators
-                | [ [ x ] ] ->
-                    let nm = PrettyNaming.ConvertValLogicalNameToDisplayNameCore v.CompiledName
-
-                    let right = formatArgUsageAsHtml 0 x
-
-                    span [] [ encode nm; right ]
-                | _ ->
-                    span
-                        []
-                        [
-                            !!name
-                            if preferNoParens then
-                                !!"&#32;"
-                                fullArgUsage
-                        ]
-
+            | _, _, _, name, _ when isOperator -> name
             // Ordinary instance members
-            | _, true, _, name, _ ->
-                span
-                    []
-                    [
-                        !!"this."
-                        !!name
-                        if preferNoParens then
-                            !!"&#32;"
-                        fullArgUsage
-                    ]
-
+            | _, true, _, name, _ -> "this." + name
             // A hack for Array.Parallel.map in FSharp.Core. TODO: generalise this
-            | _, false, _, name, _ when specialCase1 ->
-                span
-                    []
-                    [
-                        !!("Array.Parallel." + name)
-                        if preferNoParens then
-                            !!"&#32;"
-                            fullArgUsage
-                    ]
-
+            | _, false, _, name, _ when specialCase1 -> "Array.Parallel." + name
             // Ordinary functions or values
-            | false, _, _, name, _ when not requireQualifiedAccess ->
-                span
-                    []
-                    [
-                        !!name
-                        if preferNoParens then
-                            !!"&#32;"
-                            fullArgUsage
-                    ]
-
+            | false, _, _, name, _ when not requireQualifiedAccess -> name
             // Ordinary static members or things (?) that require fully qualified access
             | _, false, _, name, _ ->
+                match enclosingName with
+                | None -> name
+                | Some enclosing -> enclosing + "." + name
+
+        let usageHtml =
+            let operatorHtml () =
+                encode (PrettyNaming.ConvertValLogicalNameToDisplayNameCore v.CompiledName)
+
+            match argInfos with
+            // Indexers
+            | _ when isItemIndexer -> span [] [ !!"this["; fullArgUsage; !!"]" ]
+
+            // binary operators (taking a tuple)
+            | [ [ x; y ] ]
+            // binary operators (curried, like in FSharp.Core.Operators)
+            | [ [ x ]; [ y ] ] when isOperator ->
+                span [] [ formatArgUsageAsHtml 0 x; !!"&#32;"; operatorHtml (); !!"&#32;"; formatArgUsageAsHtml 1 y ]
+
+            // unary operators
+            | [ [ x ] ] when isOperator -> span [] [ operatorHtml (); formatArgUsageAsHtml 0 x ]
+
+            | _ ->
                 span
                     []
                     [
-                        match v.ApparentEnclosingEntity with
-                        | None -> !!name
-                        | Some aee -> !!(aee.DisplayName + "." + name)
+                        !!usageName
                         if preferNoParens then
                             !!"&#32;"
                         fullArgUsage
@@ -359,6 +307,7 @@ module internal SymbolReader =
 
         ApiDocMemberDetails(
             usageHtml,
+            usageName,
             paramTypes,
             returnType,
             modifiers,
@@ -422,6 +371,7 @@ module internal SymbolReader =
 
         ApiDocMemberDetails(
             usageHtml,
+            nm,
             paramTypes,
             returnType,
             modifiers,
@@ -464,6 +414,7 @@ module internal SymbolReader =
 
         ApiDocMemberDetails(
             usageHtml,
+            field.Name,
             paramTypes,
             returnType,
             modifiers,
@@ -515,6 +466,7 @@ module internal SymbolReader =
 
         ApiDocMemberDetails(
             usageHtml,
+            staticParam.Name,
             paramTypes,
             returnType,
             modifiers,

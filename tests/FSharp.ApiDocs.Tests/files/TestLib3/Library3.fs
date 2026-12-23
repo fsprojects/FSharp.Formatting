@@ -67,3 +67,35 @@ module PartiallyDocumented =
 type IUnnamedParameters =
     abstract Tupled: int * string * bool -> unit
     abstract Curried: int * string -> bool -> unit
+
+/// Members whose usage text has a short and a long parameter list
+type UsageParameters() =
+    /// Takes an index
+    member _.Item
+        with get (index: int) = index
+
+    /// Takes a short parameter list
+    member _.Short(?count: int) = defaultArg count 0
+
+    /// Takes a long parameter list
+    member _.Long
+        (
+            ?aVeryLongParameterName1: int,
+            ?aVeryLongParameterName2: int,
+            ?aVeryLongParameterName3: int,
+            ?aVeryLongParameterName4: int
+        ) =
+        [ aVeryLongParameterName1; aVeryLongParameterName2; aVeryLongParameterName3; aVeryLongParameterName4 ]
+
+/// A builder with a custom operation, which has another name than its method
+type UsageBuilder() =
+    member _.Yield(x: 'T) = [ x ]
+
+    /// Keeps the items the predicate holds for
+    [<CustomOperation("keepWhere")>]
+    member _.KeepItems(source: int list, predicate: int -> bool) = List.filter predicate source
+
+/// A case with nothing to show in a tool tip, and one with a field
+type UsageCases =
+    | WithoutFields
+    | WithField of size: int

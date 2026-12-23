@@ -251,6 +251,60 @@ let ``ApiDocs numbers unnamed parameters in usage text like in the parameter lis
 
 [<Test>]
 [<TestCaseSource("formats")>]
+let ``ApiDocs keeps each parameter in usage text as one unit and marks long parameter lists`` (format: OutputFormat) =
+    // https://github.com/fsprojects/FSharp.Formatting/issues/1391
+    let library = testBin </> "TestLib3.dll" |> fullpath
+    let files = generateApiDocs [ library ] format false "TestLib3-usage-parameters"
+    let page = files.[sprintf "fslib-usageparameters.%s" format.Extension]
+
+    // the "?" stays in the same span as the name, so the line cannot break between them
+    page |> shouldContainText "<span class=\"fsdocs-usage-param\">?count</span>"
+
+    // a short list is not marked wide, a long one is, and each parameter carries its comma
+    page
+    |> shouldNotContainText "<span class=\"fsdocs-usage-params-wide\"><span class=\"fsdocs-usage-param\">?count"
+
+    page
+    |> shouldContainText
+        "<span class=\"fsdocs-usage-params-wide\"><span class=\"fsdocs-usage-param\">?aVeryLongParameterName1,</span>"
+
+    // the text itself is unchanged
+    renderedUsageText page
+    |> shouldContainText
+        "this.Long(?aVeryLongParameterName1, ?aVeryLongParameterName2, ?aVeryLongParameterName3, ?aVeryLongParameterName4)"
+
+[<Test>]
+let ``ApiDocs tool tip does not repeat the usage text and is never empty`` () =
+    let library = testBin </> "TestLib3.dll" |> fullpath
+    let files = generateApiDocs [ library ] OutputFormat.Html false "TestLib3-tooltips"
+    let pages = files.Values |> String.concat "" |> removeWhiteSpace
+
+    pages |> shouldNotContainText "FullUsage"
+    // the name heads the tool tip as the usage text writes it, a constructor under the name of its type, an operator in parentheses
+    let heading name =
+        sprintf "<divclass=\"member-tooltip\"><b>%s</b><br/><br/>" name
+
+    pages |> shouldContainText (heading "this.Long" + "Parameters:")
+    // a constructor is marked as one, other members are not
+    pages
+    |> shouldContainText
+        "<b>OverloadedCalculator</b><spanclass=\"fsdocs-member-kind\">constructor</span><br/><br/>Parameters:"
+
+    pages |> shouldContainText (heading "(+)")
+    pages |> shouldContainText (heading "OverloadedCalculator.Create")
+    pages |> shouldNotContainText (heading "``.ctor``")
+    pages |> shouldContainText (heading "keepWhere")
+    pages |> shouldContainText (heading "this.Item")
+    renderedUsageText pages |> shouldContainText "this[index]"
+
+    // a union case without fields has nothing to show but its name, so it has no tool tip
+    pages |> shouldContainText (heading "WithField")
+    pages |> shouldContainText "id=\"WithoutFields\""
+    pages |> shouldNotContainText "<divclass=\"member-tooltip\"></div>"
+    pages |> shouldNotContainText (heading "WithoutFields")
+
+[<Test>]
+[<TestCaseSource("formats")>]
 let ``ApiDocs shows overloads as a group and generates a page for them`` (format: OutputFormat) =
     // Issue #585: the entity page shows an overload group as a single entry and a page is
     // generated for the group listing every overload.
@@ -319,6 +373,26 @@ let ``ApiDocs shows overloads as a group and generates a page for them`` (format
         // Per-overload summaries are listed on the entity page.
         entityText |> shouldContainText "Adds two integers"
         entityText |> shouldContainText "Adds three integers"
+
+        // Each overload has a row of its own, so its description sits next to its usage.
+        let rowWith (text: string) =
+            entityText.Split("<tr")
+            |> Array.filter (fun row -> row.Contains text)
+            |> Array.exactlyOne
+
+        let firstAdd = rowWith "id=\"Add\""
+        firstAdd |> shouldContainText "Adds two integers"
+        firstAdd |> shouldNotContainText "Adds three integers"
+        firstAdd |> shouldNotContainText "fsdocs-overload-continued"
+
+        let secondAdd = rowWith "id=\"Add-2\""
+        secondAdd |> shouldContainText "Adds three integers"
+        secondAdd |> shouldNotContainText "Adds two integers"
+        secondAdd |> shouldContainText "fsdocs-overload-continued"
+
+        // The link to the overload page appears once per group, below the last overload.
+        firstAdd |> shouldNotContainText "All overloads"
+        secondAdd |> shouldContainText "All overloads"
 
         // Unique anchors for both Add and cross-category Compute overloads.
         countOccurrences "id=\"Add\"" entityText |> shouldEqual 1

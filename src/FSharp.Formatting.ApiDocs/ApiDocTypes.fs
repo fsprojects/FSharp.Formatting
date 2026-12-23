@@ -368,6 +368,7 @@ type ApiDocReturnInfo =
 type ApiDocMemberDetails =
     | ApiDocMemberDetails of
         usageHtml: ApiDocHtml *
+        usageName: string *
         paramTypes: (Choice<FSharpParameter, FSharpField> * string * ApiDocHtml) list *
         returnType: (FSharpType * ApiDocHtml) option *
         modifiers: string list *
@@ -396,6 +397,7 @@ type ApiDocMember
     ) =
 
     let (ApiDocMemberDetails(usageHtml,
+                             usageName,
                              paramTypes,
                              returnType,
                              modifiers,
@@ -528,6 +530,11 @@ type ApiDocMember
 
     /// The usage section in a typical tooltip
     member x.UsageHtml: ApiDocHtml = usageHtml
+
+    /// The name as the usage section writes it, without the parameters: <c>this.Add</c> for an
+    /// instance member, <c>Calculator.Create</c> for a static one, the type for a constructor.
+    /// An indexer is <c>this.Item</c>, and an operator is in parentheses, <c>(+)</c>
+    member x.UsageName: string = usageName
 
     /// The return section in a typical tooltip
     member x.ReturnInfo =
