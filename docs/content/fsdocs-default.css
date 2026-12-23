@@ -1194,6 +1194,17 @@ div.fsdocs-tip:popover-open {
     margin-top: 0;
 }
 
+/* keeps the "?" of an optional parameter with its name */
+.fsdocs-param, .fsdocs-param-line {
+    white-space: nowrap;
+}
+
+/* long parameter lists in usage text: one parameter per line */
+.fsdocs-param-line::before {
+    content: "\A\a0\a0\a0\a0";
+    white-space: pre;
+}
+
 .fsdocs-member-list-header {
     display: flex;
     flex-direction: row;

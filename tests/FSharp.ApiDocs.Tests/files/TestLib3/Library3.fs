@@ -62,3 +62,17 @@ module PartiallyDocumented =
     let shouldBeExcludedCompilerHidden x = x
 
     let x = 10
+
+type UsageParameters() =
+    /// Takes a short parameter list
+    member _.Short(?count: int) = defaultArg count 0
+
+    /// Takes a long parameter list
+    member _.Long
+        (
+            ?aVeryLongParameterName1: int,
+            ?aVeryLongParameterName2: int,
+            ?aVeryLongParameterName3: int,
+            ?aVeryLongParameterName4: int
+        ) =
+        [ aVeryLongParameterName1; aVeryLongParameterName2; aVeryLongParameterName3; aVeryLongParameterName4 ]

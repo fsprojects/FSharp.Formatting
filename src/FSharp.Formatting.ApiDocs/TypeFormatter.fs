@@ -43,7 +43,13 @@ module internal TypeFormatter =
         let html = code [] [ html ]
 
         ApiDocHtml(
-            html.ToString().Replace(" ", "").Replace("\n", "").Replace("\r", "").Replace("<ahref", "<a href"),
+            html
+                .ToString()
+                .Replace(" ", "")
+                .Replace("\n", "")
+                .Replace("\r", "")
+                .Replace("<ahref", "<a href")
+                .Replace("<spanclass", "<span class"),
             None
         )
 
@@ -281,6 +287,11 @@ module internal TypeFormatter =
                 formatTypeWithPrecAsHtml ctx 2 argType
             ]
 
+    /// The length past which a parameter list is shown one parameter per line, as for the
+    /// signatures in snippet tool tips.
+    [<Literal>]
+    let private UsageWidth = 80
+
     /// Formats the full curried argument list for a member or function as HTML,
     /// parenthesising argument groups as appropriate.
     let formatCurriedArgsUsageAsHtml preferNoParens isItemIndexer curriedArgs =
@@ -298,9 +309,20 @@ module internal TypeFormatter =
             match argTuple with
             | [] -> !!"()"
             | [ argName ] when argName = "()" -> !!"()"
+            | [ argName ] when preferNoParens && argName.StartsWith('?') -> span [ Class "fsdocs-param" ] [ !!argName ]
             | [ argName ] when preferNoParens -> !!argName
             | args ->
-                let argText = args |> List.map (!!) |> Html.sepWith ",&#32;"
+                // The line breaks are left to the stylesheet, so the text stays the same
+                let className =
+                    if (args |> List.sumBy (fun arg -> arg.Length + 2)) > UsageWidth then
+                        "fsdocs-param-line"
+                    else
+                        "fsdocs-param"
+
+                let argText =
+                    args
+                    |> List.map (fun arg -> span [ Class className ] [ !!arg ])
+                    |> Html.sepWith ",&#32;"
 
                 if isItemIndexer then argText else bracketHtml argText)
         |> Html.sepWith "&#32;"

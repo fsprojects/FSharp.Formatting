@@ -234,6 +234,19 @@ let ``ApiDocs renders instance member parameter lists in usage text`` (format: O
 
 [<Test>]
 [<TestCaseSource("formats")>]
+let ``ApiDocs keeps each parameter name in usage text as one unit`` (format: OutputFormat) =
+    // Issue #1391
+    let library = testBin </> "TestLib3.dll" |> fullpath
+    let files = generateApiDocs [ library ] format false "UsageParameterUnits"
+    let pages = files.Values |> String.concat ""
+
+    pages |> shouldContainText "<span class=\"fsdocs-param\">?count</span>"
+
+    pages
+    |> shouldContainText "<span class=\"fsdocs-param-line\">?aVeryLongParameterName1</span>"
+
+[<Test>]
+[<TestCaseSource("formats")>]
 let ``ApiDocs shows overloads as a group and generates a page for them`` (format: OutputFormat) =
     // Issue #585: the entity page shows an overload group as a single entry and a page is
     // generated for the group listing every overload.
