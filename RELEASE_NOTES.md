@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Fixed
+* Number unnamed arguments in API doc usage text the same way as in the parameter list, so `Create(arg1, arg1)` is now `Create(arg0, arg1)`. [#1394](https://github.com/fsprojects/FSharp.Formatting/pull/1394)
 * An overload group on an entity page no longer says "(+N other overloads)" below a list that already shows every overload. [#1393](https://github.com/fsprojects/FSharp.Formatting/pull/1393)
 
 ## [23.0.0-alpha.10] - 2026-12-21
