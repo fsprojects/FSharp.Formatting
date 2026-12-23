@@ -1,5 +1,16 @@
 # Changelog
 
+## [23.0.0-alpha.12] - 2026-12-23
+
+### Fixed
+* Tool tips in the code examples of an API page show the type of the identifier under the pointer. Every example on a page numbered its tool tips from `fs1`, so most of them opened the tool tip of the first example, or nothing at all. [#1398](https://github.com/fsprojects/FSharp.Formatting/pull/1398)
+* A type stays in the API docs when one of its attributes has an argument that FSharp.Compiler.Service cannot read, such as `typedefof<_>`. The type used to be left out with a "Could not read comments from entity" warning. [#1398](https://github.com/fsprojects/FSharp.Formatting/pull/1398)
+* The search index no longer lists excluded types, or members that the API pages leave out, which linked to a missing page or anchor. [#1398](https://github.com/fsprojects/FSharp.Formatting/pull/1398)
+* The API docs no longer link to a type that has no page. Its name is plain text instead. [#1398](https://github.com/fsprojects/FSharp.Formatting/pull/1398)
+* A reference that the compiler could not resolve, such as `<exception cref="!:Missing">`, shows its name. It showed the `!:` as well, and an exception linked to a page on learn.microsoft.com that does not exist. [#1398](https://github.com/fsprojects/FSharp.Formatting/pull/1398)
+* The `og:url` of an API page is the URL of that page. It held a literal `{{fsdocs-source-basename}}`. [#1398](https://github.com/fsprojects/FSharp.Formatting/pull/1398)
+* A constructor is named "MyType Constructor" in the search results, not "MyType..ctor". [#1398](https://github.com/fsprojects/FSharp.Formatting/pull/1398)
+
 ## [23.0.0-alpha.11] - 2026-12-23
 
 ### Added
