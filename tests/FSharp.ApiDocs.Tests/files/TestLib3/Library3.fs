@@ -62,3 +62,8 @@ module PartiallyDocumented =
     let shouldBeExcludedCompilerHidden x = x
 
     let x = 10
+
+/// Members whose parameters have no names
+type IUnnamedParameters =
+    abstract Tupled: int * string * bool -> unit
+    abstract Curried: int * string -> bool -> unit
