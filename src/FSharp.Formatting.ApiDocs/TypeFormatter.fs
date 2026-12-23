@@ -238,7 +238,7 @@ module internal TypeFormatter =
     let formatTypeAsHtml ctx (typ: FSharpType) = formatTypeWithPrecAsHtml ctx 5 typ
 
     /// Resolves an argument name from its optional name and type, generating a placeholder
-    /// name (e.g. <c>arg1</c>) for unnamed arguments.
+    /// name (e.g. <c>arg0</c>, numbered by position across all groups) for unnamed arguments.
     let formatArgNameAndTypePair i (argName, argType) =
         let argName =
             match argName with
@@ -286,22 +286,24 @@ module internal TypeFormatter =
     let formatCurriedArgsUsageAsHtml preferNoParens isItemIndexer curriedArgs =
         // Unnamed arguments are numbered by their position across all groups, starting at 0,
         // so the usage text agrees with the parameter list.
-        let groupOffsets = curriedArgs |> List.scan (fun n args -> n + List.length args) 0
-
         curriedArgs
-        |> List.mapi (fun group args ->
-            let argTuple =
-                args
-                |> List.mapi (fun i arg -> formatArgNameAndType (groupOffsets.[group] + i) arg |> fst)
+        |> List.mapFold
+            (fun offset args ->
+                let argTuple = args |> List.mapi (fun i arg -> formatArgNameAndType (offset + i) arg |> fst)
 
-            match argTuple with
-            | [] -> !!"()"
-            | [ argName ] when argName = "()" -> !!"()"
-            | [ argName ] when preferNoParens -> !!argName
-            | args ->
-                let argText = args |> List.map (!!) |> Html.sepWith ",&#32;"
+                let html =
+                    match argTuple with
+                    | [] -> !!"()"
+                    | [ argName ] when argName = "()" -> !!"()"
+                    | [ argName ] when preferNoParens -> !!argName
+                    | args ->
+                        let argText = args |> List.map (!!) |> Html.sepWith ",&#32;"
 
-                if isItemIndexer then argText else bracketHtml argText)
+                        if isItemIndexer then argText else bracketHtml argText
+
+                html, offset + List.length args)
+            0
+        |> fst
         |> Html.sepWith "&#32;"
 
     /// Formats a delegate signature <c>nm(args -> returnType)</c> as HTML.

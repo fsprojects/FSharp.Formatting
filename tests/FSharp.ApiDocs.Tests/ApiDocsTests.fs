@@ -241,6 +241,14 @@ let ``ApiDocs numbers unnamed parameters in usage text like in the parameter lis
     page |> shouldContainText "this.Tupled(arg0, arg1, arg2)"
     page |> shouldContainText "this.Curried(arg0, arg1) (arg2)"
 
+    // The parameter list uses the same names, so the two cannot drift apart again
+    let parameters = (removeWhiteSpace page).Replace("**", "")
+    parameters |> shouldContainText "arg0:int"
+    parameters |> shouldContainText "arg1:string"
+    parameters |> shouldContainText "arg2:bool"
+    // The last group of Curried must not restart the numbering
+    parameters |> shouldNotContainText "arg0:bool"
+
 [<Test>]
 [<TestCaseSource("formats")>]
 let ``ApiDocs shows overloads as a group and generates a page for them`` (format: OutputFormat) =
