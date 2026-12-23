@@ -135,12 +135,21 @@ let overloadGroupsForEntity (entity: ApiDocEntity) =
 let overloadGroupKey (entityUrlBaseName: string) (group: ApiDocMemberGroup) =
     sprintf "%s|%A|%s|%s" entityUrlBaseName group.Kind group.ExtendedTypeKey group.Name
 
-/// Recursively collects an entity and all its nested entities
-let private collectAllEntities (entity: ApiDocEntity) =
+/// Returns every entity of the model that has a page. An excluded entity has none, but the entities
+/// nested in it do.
+let entitiesWithPage (model: ApiDocModel) =
     let rec collect (e: ApiDocEntity) =
-        [ yield e; yield! e.NestedEntities |> List.collect collect ]
+        [
+            if not e.Exclude then
+                yield e
+            yield! e.NestedEntities |> List.collect collect
+        ]
 
-    collect entity
+    [
+        for ns in model.Collection.Namespaces do
+            for e in ns.Entities do
+                yield! collect e
+    ]
 
 /// Maps every overload group in the model to the URL base name of the page generated for it.
 /// The default name (<see cref="P:ApiDocMemberGroup.DefaultUrlBaseName"/>) is used unless it
@@ -148,12 +157,7 @@ let private collectAllEntities (entity: ApiDocEntity) =
 /// in which case a numeric suffix is appended. All renderers and the search index resolve
 /// overload-page URLs through this map so they agree on the name.
 let overloadPageBaseNames (model: ApiDocModel) =
-    let entities =
-        [
-            for ns in model.Collection.Namespaces do
-                for e in ns.Entities do
-                    yield! collectAllEntities e
-        ]
+    let entities = entitiesWithPage model
 
     let reserved = HashSet<string>(StringComparer.OrdinalIgnoreCase)
     reserved.Add("index") |> ignore
@@ -210,12 +214,15 @@ let tryOverloadPageUrl
             ApiDocMemberGroup.GetUrl(baseName, root, collectionName, qualify, extensionInUrl))
     | [] -> None
 
-/// Builds the heading/title for an overload group page (shared by HTML and Markdown renderers).
-let overloadGroupTitle (entityName: string) (group: ApiDocMemberGroup) =
-    if group.Name.Trim('`') = ".ctor" then
+/// The full name of a member for a reader, calling a constructor what it is.
+let memberTitle (entityName: string) (memberName: string) =
+    if memberName.Trim('`') = ".ctor" then
         sprintf "%s Constructor" entityName
     else
-        sprintf "%s.%s" entityName group.Name
+        sprintf "%s.%s" entityName memberName
+
+/// Builds the heading/title for an overload group page (shared by HTML and Markdown renderers).
+let overloadGroupTitle (entityName: string) (group: ApiDocMemberGroup) = memberTitle entityName group.Name
 
 /// Returns the category groups for every namespace in the model, skipping empty namespaces
 let model (apiDocModel: ApiDocModel) =

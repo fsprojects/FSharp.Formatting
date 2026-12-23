@@ -139,7 +139,7 @@ type MarkdownRender(model: ApiDocModel, ?menuTemplateFolder: string) =
                 for (nm, url, html) in m.Comment.Exceptions do
                     p [
                         match url with
-                        | None -> ()
+                        | None -> !!(nm + ": ")
                         | Some href -> link [ !!nm ] href
                         embed html
                     ]
@@ -156,6 +156,7 @@ type MarkdownRender(model: ApiDocModel, ?menuTemplateFolder: string) =
                         [
                             match url with
                             | Some href -> p [ link [ !!nm ] href ]
+                            | None when String.IsNullOrWhiteSpace html.HtmlText -> p [ !!nm ]
                             | None -> p [ embed html ]
                         ]
                 ]
@@ -307,6 +308,8 @@ type MarkdownRender(model: ApiDocModel, ?menuTemplateFolder: string) =
 
             match info.ParentModule with
             | None -> ()
+            // An excluded module has no page, but what is nested in it does
+            | Some parentModule when parentModule.Exclude -> p [ !!("Parent Module: " + parentModule.Name) ]
             | Some parentModule ->
                 p [
                     !!"Parent Module: "
@@ -374,6 +377,7 @@ type MarkdownRender(model: ApiDocModel, ?menuTemplateFolder: string) =
                         [
                             match url with
                             | Some href -> p [ link [ !!nm ] href ]
+                            | None when String.IsNullOrWhiteSpace html.HtmlText -> p [ !!nm ]
                             | None -> p [ embed html ]
                         ]
                 ]
@@ -613,13 +617,15 @@ type MarkdownRender(model: ApiDocModel, ?menuTemplateFolder: string) =
 
     member _.Pages(collectionName: string) : (string * (string option -> Substitutions -> string)) list =
 
-        let getSubstitutons parameters toc (content: MarkdownDocument) pageTitle globalParameters =
+        let getSubstitutons (outFile: string) parameters toc (content: MarkdownDocument) pageTitle globalParameters =
             [|
                 yield! parameters
                 yield (ParamKeys.``fsdocs-content``, Markdown.ToMd(content))
                 yield (ParamKeys.``fsdocs-source``, "")
                 yield (ParamKeys.``fsdocs-tooltips``, "")
                 yield (ParamKeys.``fsdocs-page-title``, pageTitle)
+                // An API page has no source file: this is the page itself, which og:url is built from
+                yield (ParamKeys.``fsdocs-source-basename``, Path.ChangeExtension(outFile, null))
                 yield! globalParameters
                 // Last one wins (the substitutions become a dictionary), so the namespace menu of the
                 // page goes after the global substitutions: those carry the same list with nothing
@@ -629,7 +635,7 @@ type MarkdownRender(model: ApiDocModel, ?menuTemplateFolder: string) =
 
         let page outFile parameters toc (content: unit -> MarkdownDocument) pageTitle =
             let render (templateOpt: string option) (globalParameters: Substitutions) =
-                let substitutions = getSubstitutons parameters toc (content ()) pageTitle globalParameters
+                let substitutions = getSubstitutons outFile parameters toc (content ()) pageTitle globalParameters
 
                 SimpleTemplating.RenderWithFileTemplate(substitutions, templateOpt)
 

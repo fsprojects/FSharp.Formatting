@@ -166,9 +166,9 @@ module internal TypeFormatter =
     let formatTyconRefAsHtml (ctx: TypeFormatterParams) (tcref: FSharpEntity) =
         let core = !!tcref.DisplayName.Replace(" ", "&#32;")
 
-        match ctx.TryResolveEntity tcref with
-        | None -> core
-        | Some url -> a [ Href url.ReferenceLink ] [ core ]
+        match ctx.TryResolveEntity tcref |> Option.bind _.TryLink with
+        | Some link -> a [ Href link ] [ core ]
+        | _ -> core
 
     /// Formats a generic type application as HTML, handling both prefix (<c>Foo&lt;'T&gt;</c>)
     /// and postfix (<c>'T list</c>) display styles. Uses precedence to decide when to parenthesize.
