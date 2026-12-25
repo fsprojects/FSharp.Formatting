@@ -22,7 +22,15 @@ let EmptyContent = "<div class=\"empty\"></div>"
 /// The keyframes, the reading line and the colours live in fsdocs-default.css.
 
 // Compiled once at module load; reused across all pages.
-let private headingLinkRegex = Regex("<h(\\d)><a [^>]*href=\"([^\"]+)\">([^<]+)</a></h\\d>", RegexOptions.Compiled)
+// A generated anchor may wrap markup (inline code, emphasis, links), so it is matched up to the end of
+// its own heading. Any other link has to contain plain text only.
+let private headingLinkRegex =
+    Regex(
+        "<h(\\d)><a (?:name=\"[^\"]*\" class=\"anchor\" href=\"([^\"]+)\">((?:(?!</h\\d>).)*)|[^>]*href=\"([^\"]+)\">([^<]+))</a></h\\1>",
+        RegexOptions.Compiled ||| RegexOptions.Singleline
+    )
+
+let private tagRegex = Regex("<[^>]*>", RegexOptions.Compiled)
 
 let private timelineName (index: int) = $"--fsdocs-heading-%i{index}"
 
@@ -75,8 +83,10 @@ let mkPageContentMenu (html: string) =
 
     let annotateHeading (matchItem: Match) =
         let level = int matchItem.Groups.[1].Value
-        let href = matchItem.Groups.[2].Value
-        let linkText = matchItem.Groups.[3].Value
+        let href = matchItem.Groups.[2].Value + matchItem.Groups.[4].Value
+
+        let linkText = tagRegex.Replace(matchItem.Groups.[3].Value + matchItem.Groups.[5].Value, "")
+
         headings.Add((level, href, linkText))
         // "<hN>" is 4 characters, the rest of the match is kept as is.
         $"""<h%i{level} data-fsdocs-heading="%i{headings.Count}">%s{matchItem.Value.Substring(4)}"""

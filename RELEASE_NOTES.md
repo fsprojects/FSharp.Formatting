@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+* A heading with inline code, emphasis or a link is listed in the "On this page" menu and in the headings of the search index. It used to be left out of both.
+
 ## [23.0.0-alpha.12] - 2026-12-23
 
 ### Fixed
