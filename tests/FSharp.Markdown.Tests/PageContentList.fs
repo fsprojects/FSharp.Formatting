@@ -86,3 +86,18 @@ let ``A page without headings is left untouched`` () =
     texts |> should be Empty
     menu |> should equal PageContentList.EmptyContent
     annotated |> should equal "<p>no headings</p>"
+
+[<Test>]
+let ``A heading with inline formatting is listed by its text`` () =
+    let formatted =
+        """<h2><a name="Using-function" class="anchor" href="#Using-function">Using <code>List&lt;'T&gt;</code> <em>and</em> <a href="x.html">friends</a></a></h2>"""
+
+    let texts, menu, annotated = PageContentList.mkPageContentMenu (formatted + html)
+
+    texts |> should equal [ "Using List&lt;'T&gt; and friends"; "First"; "Second" ]
+
+    menu
+    |> should contain """<a href="#Using-function">Using List&lt;'T&gt; and friends</a>"""
+
+    annotated
+    |> should contain """<h2 data-fsdocs-heading="1"><a name="Using-function" """
