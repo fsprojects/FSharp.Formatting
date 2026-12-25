@@ -12,25 +12,14 @@
       "note": "Root cause commented (compiled-name based URLs); awaiting maintainer decision on URL scheme"
     }
   ],
-  "fixes": [
-    {
-      "issue": 1392,
-      "pr": null,
-      "branch": "repo-assist/fix-issue-1392-unnamed-tupled-args",
-      "status": "open",
-      "updated_at": "2026-12-23",
-      "note": "draft PR opened 2026-12-23"
-    },
-    {
-      "issue": 1391,
-      "pr": null,
-      "branch": "repo-assist/fix-issue-1391-usage-wrapping",
-      "status": "open",
-      "updated_at": "2026-12-23",
-      "note": "draft PR opened 2026-12-23; layout not browser-checked; may conflict with 1392 PR"
-    }
-  ],
+  "fixes": [],
   "checks": [],
   "completed_actions": [],
-  "priorities": []
+  "priorities": [
+    {
+      "task": 6,
+      "item": "PR from repo-assist/improve-page-menu-formatted-headings",
+      "note": "Untested locally (dotnet CLI first-run IOException on NuGet-Migrations mutex). Check CI and add PR link to release note."
+    }
+  ]
 }
