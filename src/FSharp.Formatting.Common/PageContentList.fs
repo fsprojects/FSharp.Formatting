@@ -26,11 +26,12 @@ let EmptyContent = "<div class=\"empty\"></div>"
 // its own heading. Any other link has to contain plain text only.
 let private headingLinkRegex =
     Regex(
-        "<h(\\d)><a (?:name=\"[^\"]*\" class=\"anchor\" href=\"([^\"]+)\">((?:(?!</h\\d>).)*)|[^>]*href=\"([^\"]+)\">([^<]+))</a></h\\1>",
+        "<h(?<level>\\d)><a (?:name=\"[^\"]*\" class=\"anchor\" href=\"(?<href>[^\"]+)\">(?<text>(?:(?!</h\\d>).)*)|[^>]*href=\"(?<href>[^\"]+)\">(?<text>[^<]+))</a></h\\k<level>>",
         RegexOptions.Compiled ||| RegexOptions.Singleline
     )
 
-let private tagRegex = Regex("<[^>]*>", RegexOptions.Compiled)
+// A bare "<", as in "a < b" or "<|", is text: a tag has a letter, "/" or "!" after it.
+let private tagRegex = Regex("<[/!a-zA-Z][^>]*>", RegexOptions.Compiled)
 
 let private timelineName (index: int) = $"--fsdocs-heading-%i{index}"
 
@@ -82,14 +83,18 @@ let mkPageContentMenu (html: string) =
     let headings = ResizeArray()
 
     let annotateHeading (matchItem: Match) =
-        let level = int matchItem.Groups.[1].Value
-        let href = matchItem.Groups.[2].Value + matchItem.Groups.[4].Value
+        let level = int matchItem.Groups.["level"].Value
+        let href = matchItem.Groups.["href"].Value
 
-        let linkText = tagRegex.Replace(matchItem.Groups.[3].Value + matchItem.Groups.[5].Value, "")
+        let linkText = tagRegex.Replace(matchItem.Groups.["text"].Value, "")
 
-        headings.Add((level, href, linkText))
-        // "<hN>" is 4 characters, the rest of the match is kept as is.
-        $"""<h%i{level} data-fsdocs-heading="%i{headings.Count}">%s{matchItem.Value.Substring(4)}"""
+        // A heading without text, such as one that holds only an image, has nothing to list.
+        if System.String.IsNullOrWhiteSpace linkText then
+            matchItem.Value
+        else
+            headings.Add((level, href, linkText))
+            // "<hN>" is 4 characters, the rest of the match is kept as is.
+            $"""<h%i{level} data-fsdocs-heading="%i{headings.Count}">%s{matchItem.Value.Substring(4)}"""
 
     let annotatedHtml = headingLinkRegex.Replace(html, annotateHeading)
 
