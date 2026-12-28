@@ -3,17 +3,9 @@ module internal FSharp.Formatting.ApiDocs.GenerateSearchIndex
 
 open FSharp.Formatting.ApiDocs
 
-/// Bundles all entity and model data needed while building search entries
-type AssemblyEntities =
-    {
-        Entities: ApiDocEntity list
-        GeneratorOutput: ApiDocModel
-    }
-
-
-/// Recursively collects an entity and all its nested entities
-let rec collectEntities (m: ApiDocEntity) =
-    [ yield m; yield! m.NestedEntities |> List.collect collectEntities ]
+/// The members that the page of an entity shows
+let visibleMembers (e: ApiDocEntity) =
+    e.MemberGroups |> List.collect (fun group -> group.Members)
 
 /// The search index type tag used to identify API-docs entries
 [<Literal>]
@@ -22,24 +14,17 @@ let ApiDocs = "apiDocs"
 /// Builds all search index entries for the given <see cref="ApiDocModel"/>, with the URIs
 /// built for the given root ("" gives URIs relative to the root of the site).
 let searchIndexEntriesForModelWithRoot (root: string) (model: ApiDocModel) =
-    let allEntities =
-        [
-            for n in model.Collection.Namespaces do
-                for m in n.Entities do
-                    yield! collectEntities m
-        ]
+    let overloadPageBaseNames = Categorise.overloadPageBaseNames model
 
-    let entities =
-        {
-            Entities = allEntities
-            GeneratorOutput = model
-        }
+    /// Builds a single search entry for a member under the given enclosing entity name.
+    /// Overloaded members link to their anchor on the generated overload-group page;
+    /// other members link to their anchor on the entity page, as before.
+    let doMember enclName (uri: string) (memb: ApiDocMember) =
+        let title = Categorise.memberTitle enclName memb.Name
 
-    /// Builds a single search entry for a member under the given enclosing entity name
-    let doMember enclName (memb: ApiDocMember) =
         let cnt =
             [
-                yield enclName + "." + memb.Name
+                yield title
                 yield memb.Name
                 yield memb.Comment.Summary.HtmlText
                 match memb.Comment.Remarks with
@@ -49,12 +34,34 @@ let searchIndexEntriesForModelWithRoot (root: string) (model: ApiDocModel) =
             |> String.concat " \n"
 
         {
-            uri = memb.Url(root, model.Collection.CollectionName, model.Qualify, model.FileExtensions.InUrl)
-            title = enclName + "." + memb.Name
+            uri = uri
+            title = title
             content = cnt
             ``type`` = ApiDocs
             headings = List.empty
         }
+
+    /// Maps each overloaded member to its URL on the overload-group page generated for its group
+    let overloadMemberUris (entity: ApiDocEntity) =
+        let uris = System.Collections.Generic.Dictionary<ApiDocMember, string>()
+
+        for group in Categorise.overloadGroupsForEntity entity do
+            match Categorise.tryResolveOverloadBaseName overloadPageBaseNames entity.UrlBaseName group with
+            | Some baseName ->
+                let pageUrl =
+                    ApiDocMemberGroup.GetUrl(
+                        baseName,
+                        root,
+                        model.Collection.CollectionName,
+                        model.Qualify,
+                        model.FileExtensions.InUrl
+                    )
+
+                for (index, memb) in List.indexed group.Members do
+                    uris.[memb] <- pageUrl + "#" + group.AnchorForIndex(index)
+            | None -> ()
+
+        uris
 
     let refs =
         [|
@@ -63,7 +70,8 @@ let searchIndexEntriesForModelWithRoot (root: string) (model: ApiDocModel) =
                 let ctn =
                     [
                         for e in nsp.Entities do
-                            e.Name
+                            if not e.Exclude then
+                                e.Name
                     ]
                     |> String.concat " \n"
 
@@ -76,7 +84,7 @@ let searchIndexEntriesForModelWithRoot (root: string) (model: ApiDocModel) =
                 }
 
             // One entry per entity (type/module), plus one per member
-            for e in entities.Entities do
+            for e in Categorise.entitiesWithPage model do
                 let cnt =
                     [
                         e.Name
@@ -88,8 +96,8 @@ let searchIndexEntriesForModelWithRoot (root: string) (model: ApiDocModel) =
                             e.Name + "." + ne.Name
                             ne.Name
 
-                        for memb in e.AllMembers do
-                            e.Name + "." + memb.Name
+                        for memb in visibleMembers e do
+                            Categorise.memberTitle e.Name memb.Name
                             memb.Name
 
                     ]
@@ -106,8 +114,16 @@ let searchIndexEntriesForModelWithRoot (root: string) (model: ApiDocModel) =
                     headings = List.empty
                 }
 
-                for memb in e.AllMembers do
-                    doMember e.Name memb
+                let overloadUris = overloadMemberUris e
+
+                for memb in visibleMembers e do
+                    let uri =
+                        match overloadUris.TryGetValue(memb) with
+                        | true, overloadUri -> overloadUri
+                        | false, _ ->
+                            memb.Url(root, model.Collection.CollectionName, model.Qualify, model.FileExtensions.InUrl)
+
+                    doMember e.Name uri memb
 
         |]
 

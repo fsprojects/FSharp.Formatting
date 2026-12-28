@@ -2,6 +2,7 @@
 module ApiDocs.Tests
 
 open System
+open System.Text.RegularExpressions
 open FsUnit
 open System.IO
 open NUnit.Framework
@@ -166,6 +167,442 @@ let ``ApiDocs links postfix FSharp.Core type constructors like list`` (format: O
 
     files.[(sprintf "test-seealso.%s" format.Extension)]
     |> shouldContainText "https://fsharp.github.io/fsharp-core-docs/reference/fsharp-collections-list-1"
+
+let private countOccurrences (needle: string) (text: string) =
+    let mutable count = 0
+    let mutable index = text.IndexOf(needle, StringComparison.Ordinal)
+
+    while index >= 0 do
+        count <- count + 1
+        index <- text.IndexOf(needle, index + needle.Length, StringComparison.Ordinal)
+
+    count
+
+[<Test>]
+let ``ApiDocs groups overloaded members in the model`` () =
+    // Issue #585: overloaded methods/constructors should be grouped together.
+    let library = testBin </> "TestLib3.dll" |> fullpath
+    let inputs = [ ApiDocInput.FromFile(library) ]
+
+    let model =
+        ApiDocs.GenerateModel(inputs, collectionName = "Collection", substitutions = substitutions, libDirs = [ root ])
+
+    let entity =
+        model.Collection.Namespaces
+        |> List.collect (fun ns -> ns.Entities)
+        |> List.find (fun e -> e.Name = "OverloadedCalculator")
+
+    let overloads = entity.MemberGroups |> List.filter (fun g -> g.IsOverloadGroup)
+
+    // Constructor display names arrive backtick-quoted from FCS ("``.ctor``").
+    overloads
+    |> List.map (fun g -> g.Name.Trim('`'))
+    |> shouldEqual [ ".ctor"; "Add"; "Compute"; "Create"; "(+)" ]
+
+    overloads |> List.forall (fun g -> g.Members.Length = 2) |> shouldEqual true
+
+    // Obsolete members are excluded from MemberGroups so the model agrees with rendered pages.
+    entity.MemberGroups
+    |> List.exists (fun g -> g.Name = "ObsoletePair")
+    |> shouldEqual false
+
+    let single = entity.MemberGroups |> List.find (fun g -> g.Name = "Single")
+    single.IsOverloadGroup |> shouldEqual false
+    single.Members.Length |> shouldEqual 1
+
+    // Type extensions on different extended types (String vs Int32) with the same name must not merge.
+    let extModule =
+        model.Collection.Namespaces
+        |> List.collect (fun ns -> ns.Entities)
+        |> List.find (fun e -> e.Name = "OverloadExtensions")
+
+    let fooGroups = extModule.MemberGroups |> List.filter (fun g -> g.Name = "Foo")
+    fooGroups.Length |> shouldEqual 2
+    fooGroups |> List.forall (fun g -> not g.IsOverloadGroup) |> shouldEqual true
+
+let private renderedUsageText (text: string) =
+    System.Text.RegularExpressions.Regex.Replace(text.Replace("&#32;", " "), "<[^>]+>", "")
+
+[<Test>]
+[<TestCaseSource("formats")>]
+let ``ApiDocs renders instance member parameter lists in usage text`` (format: OutputFormat) =
+    let libraries = [ testBin </> "FsLib1.dll"; testBin </> "FsLib2.dll" ]
+    let files = generateApiDocs libraries format false "InstanceMemberArgs"
+    let page = renderedUsageText files.[sprintf "fslib-test_issue472_t.%s" format.Extension]
+    page |> shouldContainText "this.MultArg(arg1, arg2)"
+    page |> shouldContainText "this.MultArgTupled(arg)"
+    page |> shouldContainText "this.MultPartial(arg1) (arg2)"
+
+[<Test>]
+[<TestCaseSource("formats")>]
+let ``ApiDocs numbers unnamed parameters in usage text like in the parameter list`` (format: OutputFormat) =
+    let library = testBin </> "TestLib3.dll" |> fullpath
+    let files = generateApiDocs [ library ] format false "TestLib3-unnamed-args"
+    let page = renderedUsageText files.[sprintf "fslib-iunnamedparameters.%s" format.Extension]
+    page |> shouldContainText "this.Tupled(arg0, arg1, arg2)"
+    page |> shouldContainText "this.Curried(arg0, arg1) (arg2)"
+
+    // The parameter list uses the same names, so the two cannot drift apart again
+    let parameters = (removeWhiteSpace page).Replace("**", "")
+    parameters |> shouldContainText "arg0:int"
+    parameters |> shouldContainText "arg1:string"
+    parameters |> shouldContainText "arg2:bool"
+    // The last group of Curried must not restart the numbering
+    parameters |> shouldNotContainText "arg0:bool"
+
+[<Test>]
+[<TestCaseSource("formats")>]
+let ``ApiDocs keeps each parameter in usage text as one unit and marks long parameter lists`` (format: OutputFormat) =
+    // https://github.com/fsprojects/FSharp.Formatting/issues/1391
+    let library = testBin </> "TestLib3.dll" |> fullpath
+    let files = generateApiDocs [ library ] format false "TestLib3-usage-parameters"
+    let page = files.[sprintf "fslib-usageparameters.%s" format.Extension]
+
+    // the "?" stays in the same span as the name, so the line cannot break between them
+    page |> shouldContainText "<span class=\"fsdocs-usage-param\">?count</span>"
+
+    // a short list is not marked wide, a long one is, and each parameter carries its comma
+    page
+    |> shouldNotContainText "<span class=\"fsdocs-usage-params-wide\"><span class=\"fsdocs-usage-param\">?count"
+
+    page
+    |> shouldContainText
+        "<span class=\"fsdocs-usage-params-wide\"><span class=\"fsdocs-usage-param\">?aVeryLongParameterName1,</span>"
+
+    // the text itself is unchanged
+    renderedUsageText page
+    |> shouldContainText
+        "this.Long(?aVeryLongParameterName1, ?aVeryLongParameterName2, ?aVeryLongParameterName3, ?aVeryLongParameterName4)"
+
+[<Test>]
+let ``ApiDocs tool tip does not repeat the usage text and is never empty`` () =
+    let library = testBin </> "TestLib3.dll" |> fullpath
+    let files = generateApiDocs [ library ] OutputFormat.Html false "TestLib3-tooltips"
+    let pages = files.Values |> String.concat "" |> removeWhiteSpace
+
+    pages |> shouldNotContainText "FullUsage"
+    // the name heads the tool tip as the usage text writes it, a constructor under the name of its type, an operator in parentheses
+    let heading name =
+        sprintf "<divclass=\"member-tooltip\"><b>%s</b><br/><br/>" name
+
+    pages |> shouldContainText (heading "this.Long" + "Parameters:")
+    // a constructor is marked as one, other members are not
+    pages
+    |> shouldContainText
+        "<b>OverloadedCalculator</b><spanclass=\"fsdocs-member-kind\">constructor</span><br/><br/>Parameters:"
+
+    pages |> shouldContainText (heading "(+)")
+    pages |> shouldContainText (heading "OverloadedCalculator.Create")
+    pages |> shouldNotContainText (heading "``.ctor``")
+    pages |> shouldContainText (heading "keepWhere")
+    pages |> shouldContainText (heading "this.Item")
+    renderedUsageText pages |> shouldContainText "this[index]"
+
+    // a union case without fields has nothing to show but its name, so it has no tool tip
+    pages |> shouldContainText (heading "WithField")
+    pages |> shouldContainText "id=\"WithoutFields\""
+    pages |> shouldNotContainText "<divclass=\"member-tooltip\"></div>"
+    pages |> shouldNotContainText (heading "WithoutFields")
+
+[<Test>]
+[<TestCaseSource("formats")>]
+let ``ApiDocs shows overloads as a group and generates a page for them`` (format: OutputFormat) =
+    // Issue #585: the entity page shows an overload group as a single entry and a page is
+    // generated for the group listing every overload.
+    let library = testBin </> "TestLib3.dll" |> fullpath
+
+    let files = generateApiDocs [ library ] format false "TestLib3-overloads"
+
+    let entityFile = sprintf "fslib-overloadedcalculator.%s" format.Extension
+    let addPage = sprintf "fslib-overloadedcalculator-add-overloads.%s" format.Extension
+    let computePage = sprintf "fslib-overloadedcalculator-compute-overloads.%s" format.Extension
+    let createPage = sprintf "fslib-overloadedcalculator-create-overloads.%s" format.Extension
+    let ctorPage = sprintf "fslib-overloadedcalculator-ctor-overloads.%s" format.Extension
+    let opPlusPage = sprintf "fslib-overloadedcalculator-op-addition-overloads.%s" format.Extension
+
+    files.ContainsKey(addPage) |> shouldEqual true
+    files.ContainsKey(computePage) |> shouldEqual true
+    files.ContainsKey(createPage) |> shouldEqual true
+    files.ContainsKey(ctorPage) |> shouldEqual true
+    // Overloaded operator gets a clean URL segment (not "-(-+-)-").
+    files.ContainsKey(opPlusPage) |> shouldEqual true
+
+    // A non-overloaded member gets no page of its own.
+    files.ContainsKey(sprintf "fslib-overloadedcalculator-single-overloads.%s" format.Extension)
+    |> shouldEqual false
+
+    let entityText = files.[entityFile]
+    let entityPlain = renderedUsageText entityText
+    let addPageText = files.[addPage]
+
+    // Every overload is documented on the group page, including per-overload parameters.
+    addPageText |> shouldContainText "Adds two integers"
+    addPageText |> shouldContainText "Adds three integers"
+    addPageText |> shouldContainText "The third integer"
+
+    // Overloads with different [category:] tags stay in one group with unique anchors.
+    entityText |> shouldContainText "Categorized overload in Basic"
+    entityText |> shouldContainText "Categorized overload in Advanced"
+
+    // Inherited overloads from a documented base class link to the base class's real overload page.
+    let derivedText = files.[sprintf "fslib-derivedcalculator.%s" format.Extension]
+
+    derivedText
+    |> shouldContainText (sprintf "fslib-overloadedcalculator-add-overloads%s#Add" format.ExtensionInUrl)
+
+    // Inherited overloads from an external base class (not in the model) must not emit 404 overload links.
+    let extDerivedText = files.[sprintf "fslib-externalbasederived.%s" format.Extension]
+    extDerivedText |> shouldNotContainText "-overloads"
+
+    // Every overload signature with its parameters is shown on the entity page.
+    entityPlain |> shouldContainText "this.Add(x, y)"
+    entityPlain |> shouldContainText "this.Add(x, y, z)"
+
+    match format with
+    | OutputFormat.Html ->
+        // The row already lists every overload, so it must not claim there are others (#1390).
+        entityText |> shouldNotContainText "other overload"
+        entityText |> shouldContainText "All overloads"
+
+        // The entity page links each overload signature to its anchor on the overload page.
+        entityText
+        |> shouldContainText "fslib-overloadedcalculator-add-overloads.html#Add\""
+
+        entityText
+        |> shouldContainText "fslib-overloadedcalculator-add-overloads.html#Add-2\""
+
+        // Per-overload summaries are listed on the entity page.
+        entityText |> shouldContainText "Adds two integers"
+        entityText |> shouldContainText "Adds three integers"
+
+        // Each overload has a row of its own, so its description sits next to its usage.
+        let rowWith (text: string) =
+            entityText.Split("<tr")
+            |> Array.filter (fun row -> row.Contains text)
+            |> Array.exactlyOne
+
+        let firstAdd = rowWith "id=\"Add\""
+        firstAdd |> shouldContainText "Adds two integers"
+        firstAdd |> shouldNotContainText "Adds three integers"
+        firstAdd |> shouldNotContainText "fsdocs-overload-continued"
+
+        let secondAdd = rowWith "id=\"Add-2\""
+        secondAdd |> shouldContainText "Adds three integers"
+        secondAdd |> shouldNotContainText "Adds two integers"
+        secondAdd |> shouldContainText "fsdocs-overload-continued"
+
+        // The link to the overload page appears once per group, below the last overload.
+        firstAdd |> shouldNotContainText "All overloads"
+        secondAdd |> shouldContainText "All overloads"
+
+        // Unique anchors for both Add and cross-category Compute overloads.
+        countOccurrences "id=\"Add\"" entityText |> shouldEqual 1
+        countOccurrences "id=\"Add-2\"" entityText |> shouldEqual 1
+        countOccurrences "id=\"Compute\"" entityText |> shouldEqual 1
+        countOccurrences "id=\"Compute-2\"" entityText |> shouldEqual 1
+        countOccurrences "id=\"Add\"" addPageText |> shouldEqual 1
+        countOccurrences "id=\"Add-2\"" addPageText |> shouldEqual 1
+    | OutputFormat.Markdown ->
+        entityText |> shouldContainText "Add (2 overloads)"
+        entityText |> shouldContainText "View all 2 overloads"
+        entityText |> shouldContainText "fslib-overloadedcalculator-add-overloads#Add"
+        countOccurrences "<a name=\"Add\"></a>" entityText |> shouldEqual 1
+        countOccurrences "<a name=\"Add-2\"></a>" entityText |> shouldEqual 1
+        countOccurrences "<a name=\"Compute\"></a>" entityText |> shouldEqual 1
+        countOccurrences "<a name=\"Compute-2\"></a>" entityText |> shouldEqual 1
+        countOccurrences "<a name=\"Add\"></a>" addPageText |> shouldEqual 1
+        countOccurrences "<a name=\"Add-2\"></a>" addPageText |> shouldEqual 1
+
+[<Test>]
+let ``Every code snippet on an API page has tool tips of its own`` () =
+    let library = testBin </> "TestLib3.dll" |> fullpath
+    let files = generateApiDocs [ library ] OutputFormat.Html false "TestLib3-snippet-tips"
+    let page = files.["fslib-twoexamples.html"]
+
+    let tips =
+        Regex.Matches(page, "<div popover class=\"fsdocs-tip\" id=\"([^\"]+)\">(.*?)</div>", RegexOptions.Singleline)
+        |> Seq.map (fun m -> m.Groups.[1].Value, m.Groups.[2].Value)
+        |> Seq.toList
+
+    tips |> List.map fst |> List.distinct |> shouldEqual (List.map fst tips)
+
+    // The tool tip of a member repeats the docs of its parameters and result, but not their tips
+    for name in [ "paramSample"; "returnSample" ] do
+        Regex.Matches(page, $"<span[^>]*class=\"id\">%s{name}<").Count |> shouldEqual 2
+
+        Regex.Matches(page, $"<span data-fsdocs-tip=[^>]*class=\"id\">%s{name}<").Count
+        |> shouldEqual 1
+
+    // The token in each example points at the tip that describes it
+    for name in [ "firstExample"; "secondExample" ] do
+        let trigger = Regex.Match(page, $"data-fsdocs-tip=\"([^\"]+)\"[^>]*>%s{name}<")
+        trigger.Success |> shouldEqual true
+
+        tips
+        |> List.find (fun (id, _) -> id = trigger.Groups.[1].Value)
+        |> snd
+        |> shouldContainText name
+
+[<Test>]
+[<TestCaseSource("formats")>]
+let ``A type with an attribute argument the compiler cannot represent keeps its page`` (format: OutputFormat) =
+    let library = testBin </> "TestLib3.dll" |> fullpath
+    let files = generateApiDocs [ library ] format false "TestLib3-attribute-argument"
+
+    files.[(sprintf "fslib-withtypeargument.%s" format.Extension)]
+    |> shouldContainText "A type with a type as an attribute argument"
+
+[<Test>]
+[<TestCaseSource("formats")>]
+let ``Nothing links to a type without a page`` (format: OutputFormat) =
+    let library = testBin </> "TestLib3.dll" |> fullpath
+    let files = generateApiDocs [ library ] format false "TestLib3-no-page"
+
+    files.ContainsKey(sprintf "fslib-typewithoutpage.%s" format.Extension)
+    |> shouldEqual false
+
+    files.ContainsKey(sprintf "fslib-compilerhiddentype.%s" format.Extension)
+    |> shouldEqual false
+
+    for KeyValue(_, page) in files do
+        page |> shouldNotContainText "reference/fslib-typewithoutpage"
+        page |> shouldNotContainText "reference/fslib-compilerhiddentype"
+        page |> shouldNotContainText "reference/fslib-excludedmodule-buried"
+
+    let page = files.[(sprintf "fslib-mentionstypewithoutpage.%s" format.Extension)]
+    // The name stays, only the link goes
+    page |> shouldContainText "A type that mentions TypeWithoutPage"
+    page |> shouldContainText "reference/fslib-withtypeargument"
+
+    match format with
+    | OutputFormat.Html ->
+        Regex.IsMatch(page, @"<td>\s*HiddenException\s*</td>") |> shouldEqual true
+        Regex.IsMatch(page, @"<li>\s*HiddenException\s*</li>") |> shouldEqual true
+        Regex.IsMatch(page, @"<li>\s*TypeWithoutPage\s*</li>") |> shouldEqual true
+    | OutputFormat.Markdown ->
+        page |> shouldContainText "HiddenException"
+        Regex.IsMatch(page, @"\* HiddenException") |> shouldEqual true
+        Regex.IsMatch(page, @"\* TypeWithoutPage") |> shouldEqual true
+
+    // What is nested in an excluded top level module has a page, so the links stay
+    page |> shouldContainText "reference/fslib-excludedmodule-inexcludedmodule"
+    page |> shouldContainText "reference/fslib-excludedmodule-deep-indeep"
+
+[<Test>]
+[<TestCaseSource("formats")>]
+let ``An unresolved reference shows its name without a link`` (format: OutputFormat) =
+    let library = testBin </> "TestLib3.dll" |> fullpath
+    let files = generateApiDocs [ library ] format false "TestLib3-unresolved"
+    let page = files.[(sprintf "fslib-unresolvedreferences.%s" format.Extension)]
+
+    for name in [ "MissingInline"; "MissingSeeAlso"; "MissingException" ] do
+        page |> shouldContainText name
+
+    page |> shouldNotContainText "!:"
+
+    Regex.IsMatch(page, "dotnet/api/[^\") ]*missing", RegexOptions.IgnoreCase)
+    |> shouldEqual false
+
+[<Test>]
+let ``Links agree with the pages that are generated`` ([<Values(true, false)>] publicOnly: bool) =
+    let libraries =
+        [
+            "AttributesTestLib"
+            "FsLib1"
+            "FsLib2"
+            "TestLib1"
+            "TestLib2"
+            "TestLib3"
+            "crefLib1"
+            "crefLib2"
+            "csharpSupport"
+        ]
+        |> List.map (fun name -> testBin </> (name + ".dll") |> fullpath)
+
+    let output = getOutputDir OutputFormat.Html $"links-agree-%b{publicOnly}"
+
+    let inputs () =
+        [ for library in libraries -> ApiDocInput.FromFile(library, publicOnly = publicOnly) ]
+
+    ApiDocs.GenerateHtml(
+        inputs (),
+        output,
+        collectionName = "Collection",
+        template = docTemplate OutputFormat.Html,
+        substitutions = substitutions,
+        libDirs = [ testBin ],
+        root = "/"
+    )
+    |> ignore
+
+    let model =
+        ApiDocs.GenerateModel(
+            inputs (),
+            collectionName = "Collection",
+            substitutions = substitutions,
+            libDirs = [ testBin ],
+            root = "/"
+        )
+
+    let withoutLink =
+        [
+            for info in model.EntityInfos do
+                match model.Resolver.TryResolveEntity info.Entity.Symbol with
+                | Some(CrefReference.Internal _) -> ()
+                | _ -> info.Entity.UrlBaseName
+        ]
+
+    withoutLink |> shouldEqual []
+
+    let pages =
+        Directory.GetFiles(output </> "reference", "*.html")
+        |> Array.map Path.GetFileName
+        |> Set.ofArray
+
+    let deadLinks =
+        [
+            for file in Directory.GetFiles(output </> "reference", "*.html") do
+                for link in Regex.Matches(File.ReadAllText file, "href=\"/reference/([^\"#]+)") do
+                    if not (pages.Contains link.Groups.[1].Value) then
+                        Path.GetFileName file, link.Groups.[1].Value
+        ]
+
+    deadLinks |> List.distinct |> shouldEqual []
+
+[<Test>]
+let ``The search index only holds what the pages show`` () =
+    let library = testBin </> "TestLib3.dll" |> fullpath
+
+    let model =
+        ApiDocs.GenerateModel(
+            [ ApiDocInput.FromFile(library) ],
+            collectionName = "Collection",
+            substitutions = substitutions,
+            libDirs = [ root ]
+        )
+
+    let titles = ApiDocs.SearchIndexEntriesForModel model |> Array.map (fun e -> e.title)
+
+    titles |> Array.contains "MentionsTypeWithoutPage.Visible" |> shouldEqual true
+    titles |> Array.contains "OverloadedCalculator Constructor" |> shouldEqual true
+
+    titles
+    |> Array.filter (fun title ->
+        title.Contains ".ctor"
+        || title.StartsWith("TypeWithoutPage", StringComparison.Ordinal)
+        || title.StartsWith("CompilerHiddenType", StringComparison.Ordinal)
+        || title = "MentionsTypeWithoutPage.LeftOut"
+        || title = "MentionsTypeWithoutPage.Outdated")
+    |> shouldEqual [||]
+
+[<Test>]
+let ``The og:url of an API page is the URL of the page`` () =
+    let library = testBin </> "TestLib3.dll" |> fullpath
+    let files = generateApiDocs [ library ] OutputFormat.Html false "TestLib3-og-url"
+
+    for KeyValue(name, page) in files do
+        page |> shouldNotContainText "{{fsdocs-source-basename}}"
+        page |> shouldContainText (sprintf "reference/%s\">" name)
 
 [<Test>]
 [<TestCaseSource("formats")>]
@@ -405,9 +842,6 @@ let ``ApiDocs works on two sample F# assemblies`` (format: OutputFormat) =
   files.[(sprintf "fslib-test_issue472_r.%s" format.Extension)] |> shouldContainText "Test_Issue472_R.ftupled(x, y)"
   files.[(sprintf "fslib-test_issue472.%s" format.Extension)] |> shouldContainText "fmultipleargs x y"
   files.[(sprintf "fslib-test_issue472.%s" format.Extension)] |> shouldContainText "ftupled(x, y)"
-  files.[(sprintf "fslib-test_issue472_t.%s" format.Extension)] |> shouldContainText "this.MultArg(arg1, arg2)"
-  files.[(sprintf "fslib-test_issue472_t.%s" format.Extension)] |> shouldContainText "this.MultArgTupled(arg)"
-  files.[(sprintf "fslib-test_issue472_t.%s" format.Extension)] |> shouldContainText "this.MultPartial arg1 arg2"
 
 *)
     let indxTxt = System.Text.Json.JsonSerializer.Serialize searchIndex

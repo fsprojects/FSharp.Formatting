@@ -160,22 +160,62 @@ type ApiDocModel internal (substitutions, collection, entityInfos, root, qualify
             FSharpAssembly.LoadFiles(dllFiles, libDirs, otherFlags = otherFlags)
             |> List.zip projects
 
+        // Finds and loads the XML documentation file next to an assembly
+        let loadXmlDocs (project: ApiDocInput) (dllFile: string) =
+            let xmlFile = defaultArg project.XmlFile (Path.ChangeExtension(dllFile, ".xml"))
+
+            let xmlFileNoExt = Path.GetFileNameWithoutExtension(xmlFile)
+
+            let xmlFileOpt =
+                //Directory.EnumerateFiles(Path.GetDirectoryName(xmlFile), xmlFileNoExt + ".*")
+                Directory.EnumerateFiles(Path.GetDirectoryName xmlFile)
+                |> Seq.filter (fun file ->
+                    let fileNoExt = Path.GetFileNameWithoutExtension file
+                    let ext = Path.GetExtension file
+
+                    xmlFileNoExt.Equals(fileNoExt, StringComparison.OrdinalIgnoreCase)
+                    && ext.Equals(".xml", StringComparison.OrdinalIgnoreCase))
+                |> Seq.tryHead
+            //|> Seq.map (fun f -> f, f.Remove(0, xmlFile.Length - 4))
+            //|> Seq.tryPick (fun (f, ext) ->
+            //    if ext.Equals(".xml", StringComparison.CurrentCultureIgnoreCase)
+            //      then Some(f) else None)
+
+            match xmlFileOpt with
+            | None -> raise (FileNotFoundException(sprintf "Associated XML file '%s' was not found." xmlFile))
+            | Some xmlFile -> xmlFile, SymbolReader.readXmlMemberMap xmlFile
+
+        // The XML docs are loaded beforehand too: they tell which entities get a page to link to.
+        let resolvedList =
+            resolvedList
+            |> List.map (fun (project, (dllFile, asmOpt)) ->
+                let loaded =
+                    asmOpt
+                    |> Option.map (fun (asm: FSharpAssembly) ->
+                        logger.Debugf "  reading XML doc for %s..." dllFile
+                        asm, loadXmlDocs project dllFile)
+
+                project, dllFile, loaded)
+
         // generate the names for the html files beforehand so we can resolve <see cref=""/> links.
         let urlMap = CrossReferenceResolver(root, collectionName, qualify, extensions)
 
         // Read and process assemblies and the corresponding XML files
         let assemblies =
 
-            for (_, asmOpt) in resolvedList do
-                match asmOpt with
-                | (_, Some asm) ->
+            for (project, _, loaded) in resolvedList do
+                match loaded with
+                | Some(asm, (_, xmlMemberMap)) ->
                     logger.Debugf "  registering entities for assembly %s..." asm.SimpleName
 
-                    asm.Contents.Entities |> Seq.iter (urlMap.RegisterEntity)
-                | _ -> ()
+                    let hasPage = SymbolReader.entityHasPage project.PublicOnly project.MarkdownComments xmlMemberMap
+
+                    for entity in asm.Contents.Entities do
+                        urlMap.RegisterEntity(entity, hasPage)
+                | None -> ()
 
             resolvedList
-            |> List.choose (fun (project, (dllFile, asmOpt)) ->
+            |> List.choose (fun (project, dllFile, loaded) ->
                 let sourceFolderRepo =
                     match project.SourceFolder, project.SourceRepo with
                     | Some folder, Some repo -> Some(folder, repo)
@@ -187,58 +227,35 @@ type ApiDocModel internal (substitutions, collection, entityInfos, root, qualify
                         None
                     | _ -> None
 
-                match asmOpt with
+                match loaded with
                 | None ->
                     logger.Errorf "**** Skipping assembly '%s' because was not found in resolved assembly list" dllFile
                     onError "exiting"
                     None
-                | Some asm ->
-                    logger.Debugf "  reading XML doc for %s..." dllFile
-
-                    let xmlFile = defaultArg project.XmlFile (Path.ChangeExtension(dllFile, ".xml"))
-
-                    let xmlFileNoExt = Path.GetFileNameWithoutExtension(xmlFile)
-
-                    let xmlFileOpt =
-                        //Directory.EnumerateFiles(Path.GetDirectoryName(xmlFile), xmlFileNoExt + ".*")
-                        Directory.EnumerateFiles(Path.GetDirectoryName xmlFile)
-                        |> Seq.filter (fun file ->
-                            let fileNoExt = Path.GetFileNameWithoutExtension file
-                            let ext = Path.GetExtension file
-
-                            xmlFileNoExt.Equals(fileNoExt, StringComparison.OrdinalIgnoreCase)
-                            && ext.Equals(".xml", StringComparison.OrdinalIgnoreCase))
-                        |> Seq.tryHead
-                    //|> Seq.map (fun f -> f, f.Remove(0, xmlFile.Length - 4))
-                    //|> Seq.tryPick (fun (f, ext) ->
-                    //    if ext.Equals(".xml", StringComparison.CurrentCultureIgnoreCase)
-                    //      then Some(f) else None)
-
+                | Some(asm, (xmlFile, xmlMemberMap)) ->
                     let publicOnly = project.PublicOnly
                     let mdcomments = project.MarkdownComments
 
                     let substitutions = defaultArg project.Substitutions substitutions
 
-                    match xmlFileOpt with
-                    | None -> raise (FileNotFoundException(sprintf "Associated XML file '%s' was not found." xmlFile))
-                    | Some xmlFile ->
-                        logger.Debugf "  reading assembly data for %s..." dllFile
+                    logger.Debugf "  reading assembly data for %s..." dllFile
 
-                        SymbolReader.readAssembly (
-                            asm,
-                            publicOnly,
-                            xmlFile,
-                            substitutions,
-                            sourceFolderRepo,
-                            urlRangeHighlight,
-                            mdcomments,
-                            urlMap,
-                            codeFormatCompilerArgs,
-                            project.Warn,
-                            project.ShowInheritedMembers,
-                            project.TypeConstraintDisplayMode
-                        )
-                        |> Some)
+                    SymbolReader.readAssembly (
+                        asm,
+                        publicOnly,
+                        xmlFile,
+                        xmlMemberMap,
+                        substitutions,
+                        sourceFolderRepo,
+                        urlRangeHighlight,
+                        mdcomments,
+                        urlMap,
+                        codeFormatCompilerArgs,
+                        project.Warn,
+                        project.ShowInheritedMembers,
+                        project.TypeConstraintDisplayMode
+                    )
+                    |> Some)
 
         logger.Debugf "  collecting namespaces..."
         // Union namespaces from multiple libraries

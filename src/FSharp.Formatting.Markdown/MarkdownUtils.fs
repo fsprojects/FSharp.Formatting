@@ -350,9 +350,11 @@ module internal MarkdownUtils =
         SimpleTemplating.ApplySubstitutionsInText ctx.Substitutions text
 
     /// Resolves a <c>cref:</c> inline-code span to a hyperlink if the reference is known; otherwise leaves it as inline code.
+    /// An empty link means that the type is known but has no page, so only its name is shown.
     let applyCodeReferenceResolver ctx (code, range) =
         match ctx.CodeReferenceResolver code with
         | None -> InlineCode(code, range)
+        | Some(niceName, "") -> Literal(niceName, range)
         | Some(niceName, link) -> DirectLink([ Literal(niceName, range) ], link, None, range)
 
     /// Resolves a direct link target through the context's Markdown link resolver, returning the mapped URL.

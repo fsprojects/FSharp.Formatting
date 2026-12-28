@@ -3,6 +3,7 @@ module internal FSharp.Formatting.ApiDocs.GenerateHtml
 open System
 open System.Collections.Generic
 open System.IO
+open System.Text.RegularExpressions
 open System.Web
 open FSharp.Formatting.Common
 open FSharp.Compiler.Symbols
@@ -11,6 +12,14 @@ open FSharp.Formatting.HtmlModel
 open FSharp.Formatting.HtmlModel.Html
 
 let embed (x: ApiDocHtml) = !!x.HtmlText
+
+/// Embeds docs that the page shows elsewhere as well, without the tool tips of the code in them: the ids
+/// would occur twice.
+let embedWithoutToolTips (x: ApiDocHtml) =
+    let withoutTips =
+        Regex.Replace(x.HtmlText, "<div popover class=\"fsdocs-tip\".*?</div>", "", RegexOptions.Singleline)
+
+    !!(Regex.Replace(withoutTips, "<span data-fsdocs-tip=\"[^\"]+\" data-fsdocs-tip-unique=\"[0-9]+\" ", "<span "))
 
 let fsdocsSummary (x: ApiDocHtml) =
     // the <pre> tag is not allowed inside a <p> tag.
@@ -148,13 +157,17 @@ type HtmlRender(model: ApiDocModel, ?menuTemplateFolder: string) =
         uniqueNumber <- uniqueNumber + 1
         uniqueNumber
 
+    /// Code that shows `tip` on hover, or plain code when there is nothing to show.
     let codeWithToolTip content tip =
         div [] [
-            let id = UniqueID().ToString()
+            if List.isEmpty tip then
+                code [] content
+            else
+                let id = UniqueID().ToString()
 
-            code [ Custom("data-fsdocs-tip", id); Custom("data-fsdocs-tip-unique", id) ] content
+                code [ Custom("data-fsdocs-tip", id); Custom("data-fsdocs-tip-unique", id) ] content
 
-            div [ Custom("popover", ""); Class "fsdocs-tip"; Id id ] tip
+                div [ Custom("popover", ""); Class "fsdocs-tip"; Id id ] [ div [ Class "member-tooltip" ] tip ]
         ]
 
     let sourceLink url =
@@ -215,6 +228,272 @@ type HtmlRender(model: ApiDocModel, ?menuTemplateFolder: string) =
             | _ -> ()
         ]
 
+    let overloadPageBaseNames = lazy (Categorise.overloadPageBaseNames model)
+
+    let resolvedOverloadBaseName (entityUrlBaseName: string) (group: ApiDocMemberGroup) =
+        Categorise.tryResolveOverloadBaseName overloadPageBaseNames.Value entityUrlBaseName group
+        |> Option.defaultWith (fun () -> group.DefaultUrlBaseName entityUrlBaseName)
+
+    let tryOverloadPageUrl (group: ApiDocMemberGroup) =
+        Categorise.tryOverloadPageUrl
+            overloadPageBaseNames.Value
+            root
+            collectionName
+            qualify
+            model.FileExtensions.InUrl
+            group
+
+    /// The parts of a member its tool tip shows below the name. Empty when there are none.
+    let memberTooltipDetails (m: ApiDocMember) =
+        [
+            if not m.Parameters.IsEmpty then
+                !!"Parameters: "
+
+                ul [] [
+                    for p in m.Parameters do
+                        span [] [
+                            b [] [ !!p.ParameterNameText ]
+                            !!":"
+                            embed p.ParameterType
+                            match p.ParameterDocs with
+                            | None -> ()
+                            | Some d ->
+                                !!" - "
+                                embedWithoutToolTips d
+                        ]
+
+                        br []
+                ]
+
+                br []
+            match m.ReturnInfo.ReturnType with
+            | None -> ()
+            | Some(_, rty) ->
+                span [] [
+                    !!(if m.Kind <> ApiDocMemberKind.RecordField then
+                           "Returns: "
+                       else
+                           "Field type: ")
+                    embed rty
+                ]
+
+                match m.ReturnInfo.ReturnDocs with
+                | None -> ()
+                | Some d -> embedWithoutToolTips d
+
+                br []
+            //!! "Signature: "
+            //encode(m.SignatureTooltip)
+            if not m.Modifiers.IsEmpty then
+                !!"Modifiers: "
+                encode (m.FormatModifiers)
+                br []
+
+            // We suppress the display of ill-formatted type parameters for places
+            // where these have not been explicitly declared
+            match m.FormatTypeArguments with
+            | None -> ()
+            | Some v ->
+                !!"Type parameters: "
+
+                if m.TypeConstraintDisplayMode = TypeConstraintDisplayMode.Short then
+                    match m.FormatShortTypeConstraints with
+                    | None -> encode v
+                    | Some c -> encode ($"%s{v} (requires %s{c})")
+                else
+                    encode v
+
+                br []
+
+            if m.TypeConstraintDisplayMode = TypeConstraintDisplayMode.Full then
+                match m.FormatTypeConstraints with
+                | None -> ()
+                | Some v ->
+                    !!"Constraints: "
+                    encode (v)
+        ]
+
+    /// The tool tip can cover the usage text it opens from, so it repeats the name, but not the
+    /// parameters. A name on its own adds nothing, so without details there is no tool tip.
+    let memberTooltip (m: ApiDocMember) =
+        match memberTooltipDetails m with
+        | [] -> []
+        | details ->
+            [
+                b [] [ encode m.UsageName ]
+                // a constructor goes by the name of its type, so say which of the two this is
+                if m.Kind = ApiDocMemberKind.Constructor then
+                    span [ Class "fsdocs-member-kind" ] [ !!"constructor" ]
+                br []
+                br []
+                yield! details
+            ]
+
+    let memberSummaryAndDetails (m: ApiDocMember) =
+        let smry =
+            div [ Class "fsdocs-summary" ] [
+                fsdocsSummary m.Comment.Summary
+                div [ Class "icon-button-row" ] [
+                    yield! sourceLink m.SourceLocation
+                    yield! copyXmlSigIconForSymbol m.Symbol
+                    yield! copyXmlSigIconForSymbolMarkdown m.Symbol
+                ]
+            ]
+
+        let dtls =
+            [
+                match m.Comment.Remarks with
+                | Some r -> p [ Class "fsdocs-remarks" ] [ embed r ]
+                | None -> ()
+
+                match m.ExtendedType with
+                | Some(_, extendedTypeHtml) -> p [] [ !!"Extended Type: "; embed extendedTypeHtml ]
+                | _ -> ()
+
+                if not m.Parameters.IsEmpty then
+                    dl [ Class "fsdocs-params" ] [
+                        for parameter in m.Parameters do
+                            dt [ Class "fsdocs-param" ] [
+                                span [ Class "fsdocs-param-name" ] [ !!parameter.ParameterNameText ]
+                                !!":"
+                                embed parameter.ParameterType
+                            ]
+
+                            dd [ Class "fsdocs-param-docs" ] [
+                                match parameter.ParameterDocs with
+                                | None -> ()
+                                | Some d -> p [] [ embed d ]
+                            ]
+                    ]
+
+                match m.ReturnInfo.ReturnType with
+                | None -> ()
+                | Some(_, returnTypeHtml) ->
+                    dl [ Class "fsdocs-returns" ] [
+                        dt [] [
+                            span [ Class "fsdocs-return-name" ] [
+                                !!(if m.Kind <> ApiDocMemberKind.RecordField then
+                                       "Returns: "
+                                   else
+                                       "Field type: ")
+                            ]
+                            embed returnTypeHtml
+                        ]
+                        dd [ Class "fsdocs-return-docs" ] [
+                            match m.ReturnInfo.ReturnDocs with
+                            | None -> ()
+                            | Some r -> p [] [ embed r ]
+                        ]
+                    ]
+
+                if not m.Comment.Exceptions.IsEmpty then
+                    //p [] [ !! "Exceptions:" ]
+                    table [ Class "fsdocs-exception-list" ] [
+                        for (nm, link, html) in m.Comment.Exceptions do
+                            tr [] [
+                                td
+                                    []
+                                    (match link with
+                                     | None -> [ !!nm ]
+                                     | Some href -> [ a [ Href href ] [ !!nm ] ])
+                                td [] [ embed html ]
+                            ]
+                    ]
+
+                for e in m.Comment.Notes do
+                    h5 [ Class "fsdocs-note-header" ] [ !!"Note" ]
+
+                    p [ Class "fsdocs-note" ] [ embed e ]
+
+                if not m.Comment.SeeAlso.IsEmpty then
+                    h5 [ Class "fsdocs-seealso-header" ] [ !!"See also" ]
+
+                    ul [ Class "fsdocs-seealso-list" ] [
+                        for (nm, link, html) in m.Comment.SeeAlso do
+                            li [] [
+                                match link with
+                                | Some href -> a [ Href href ] [ !!nm ]
+                                | None when String.IsNullOrWhiteSpace html.HtmlText -> !!nm
+                                | None -> embed html
+                            ]
+                    ]
+
+                for e in m.Comment.Examples do
+                    h5 [ Class "fsdocs-example-header" ] [ !!"Example" ]
+
+                    p [
+                        yield Class "fsdocs-example"
+                        match e.Id with
+                        | None -> ()
+                        | Some id -> yield Id id
+                    ] [ embed e ]
+            //if m.IsObsolete then
+            //    obsoleteMessage m.ObsoleteMessage
+
+            //if not (String.IsNullOrEmpty(m.Details.FormatCompiledName)) then
+            //    p [] [!!"CompiledName: "; code [] [!!m.Details.FormatCompiledName]]
+            ]
+
+        smry, dtls
+
+    /// Renders one member as a table row. `usageFooter` goes below the usage text.
+    let renderRow rowProps (usageFooter: HtmlElement list) (anchor: string) (href: string) (m: ApiDocMember) =
+        tr rowProps [
+            td [ Class "fsdocs-member-usage" ] [
+                codeWithToolTip
+                    [
+                        // This adds the #MemberName anchor. Overloads get unique anchors
+                        // (Name, Name-2, ...) from their group, see ApiDocMemberGroup.AnchorForIndex.
+                        p [] [ a [ Id anchor ] [ a [ Href href ] [ embed m.UsageHtml ] ] ]
+                    ]
+                    (memberTooltip m)
+                yield! usageFooter
+            ]
+
+            let smry, dtls = memberSummaryAndDetails m
+
+            td [ Class "fsdocs-member-xmldoc" ] [
+                if List.isEmpty dtls then
+                    smry
+                elif String.IsNullOrWhiteSpace(m.Comment.Summary.HtmlText) then
+                    div [ Class "fsdocs-member-xmldoc-column" ] [
+                        div [ Class "icon-button-row" ] (sourceLink m.SourceLocation)
+                        yield! dtls
+                    ]
+                else
+                    details [] ((summary [] [ smry ]) :: dtls)
+            ]
+        ]
+
+    let renderMemberRow anchor href m = renderRow [] [] anchor href m
+
+    /// Renders an overload group as one row per overload, so each description stays next to the
+    /// usage it belongs to. The stylesheet leaves out the divider above a continued row, which
+    /// keeps the group readable as a single entry.
+    let renderOverloadGroupRows (group: ApiDocMemberGroup) =
+        let pageUrl = tryOverloadPageUrl group
+        let last = group.Members.Length - 1
+
+        [
+            for (index, m) in List.indexed group.Members do
+                let anchor = group.AnchorForIndex index
+                let href = Option.defaultValue "" pageUrl + "#" + anchor
+
+                let rowProps =
+                    if index = 0 then
+                        []
+                    else
+                        [ Class "fsdocs-overload-continued" ]
+
+                let usageFooter =
+                    match pageUrl with
+                    | Some url when index = last ->
+                        [ p [] [ a [ Href url; Class "fsdocs-overload-link" ] [ !!"All overloads" ] ] ]
+                    | _ -> []
+
+                renderRow rowProps usageFooter anchor href m
+        ]
+
     let renderMembers (sections: SectionCollector) sectionId header tableHeader (members: ApiDocMember list) =
         [
             if members.Length > 0 then
@@ -228,208 +507,45 @@ type HtmlRender(model: ApiDocModel, ?menuTemplateFolder: string) =
                         ]
                     ]
                     tbody [] [
-                        for m in members do
-                            tr [] [
-                                td [ Class "fsdocs-member-usage" ] [
-
-                                    codeWithToolTip [
-                                        // This adds #MemberName anchor. These may be ambiguous due to overloading
-                                        p [] [ a [ Id m.Name ] [ a [ Href("#" + m.Name) ] [ embed m.UsageHtml ] ] ]
-                                    ] [
-                                        div [ Class "member-tooltip" ] [
-                                            !!"Full Usage: "
-                                            embed m.UsageHtml
-                                            br []
-                                            br []
-                                            if not m.Parameters.IsEmpty then
-                                                !!"Parameters: "
-
-                                                ul [] [
-                                                    for p in m.Parameters do
-                                                        span [] [
-                                                            b [] [ !!p.ParameterNameText ]
-                                                            !!":"
-                                                            embed p.ParameterType
-                                                            match p.ParameterDocs with
-                                                            | None -> ()
-                                                            | Some d ->
-                                                                !!" - "
-                                                                embed d
-                                                        ]
-
-                                                        br []
-                                                ]
-
-                                                br []
-                                            match m.ReturnInfo.ReturnType with
-                                            | None -> ()
-                                            | Some(_, rty) ->
-                                                span [] [
-                                                    !!(if m.Kind <> ApiDocMemberKind.RecordField then
-                                                           "Returns: "
-                                                       else
-                                                           "Field type: ")
-                                                    embed rty
-                                                ]
-
-                                                match m.ReturnInfo.ReturnDocs with
-                                                | None -> ()
-                                                | Some d -> embed d
-
-                                                br []
-                                            //!! "Signature: "
-                                            //encode(m.SignatureTooltip)
-                                            if not m.Modifiers.IsEmpty then
-                                                !!"Modifiers: "
-                                                encode (m.FormatModifiers)
-                                                br []
-
-                                            // We suppress the display of ill-formatted type parameters for places
-                                            // where these have not been explicitly declared
-                                            match m.FormatTypeArguments with
-                                            | None -> ()
-                                            | Some v ->
-                                                !!"Type parameters: "
-
-                                                if m.TypeConstraintDisplayMode = TypeConstraintDisplayMode.Short then
-                                                    match m.FormatShortTypeConstraints with
-                                                    | None -> encode v
-                                                    | Some c -> encode ($"%s{v} (requires %s{c})")
-                                                else
-                                                    encode v
-
-                                                br []
-
-                                            if m.TypeConstraintDisplayMode = TypeConstraintDisplayMode.Full then
-                                                match m.FormatTypeConstraints with
-                                                | None -> ()
-                                                | Some v ->
-                                                    !!"Constraints: "
-                                                    encode (v)
-                                        ]
-                                    ]
-                                ]
-
-                                let smry =
-                                    div [ Class "fsdocs-summary" ] [
-                                        fsdocsSummary m.Comment.Summary
-                                        div [ Class "icon-button-row" ] [
-                                            yield! sourceLink m.SourceLocation
-                                            yield! copyXmlSigIconForSymbol m.Symbol
-                                            yield! copyXmlSigIconForSymbolMarkdown m.Symbol
-                                        ]
-                                    ]
-
-                                let dtls =
-                                    [
-                                        match m.Comment.Remarks with
-                                        | Some r -> p [ Class "fsdocs-remarks" ] [ embed r ]
-                                        | None -> ()
-
-                                        match m.ExtendedType with
-                                        | Some(_, extendedTypeHtml) ->
-                                            p [] [ !!"Extended Type: "; embed extendedTypeHtml ]
-                                        | _ -> ()
-
-                                        if not m.Parameters.IsEmpty then
-                                            dl [ Class "fsdocs-params" ] [
-                                                for parameter in m.Parameters do
-                                                    dt [ Class "fsdocs-param" ] [
-                                                        span [ Class "fsdocs-param-name" ] [
-                                                            !!parameter.ParameterNameText
-                                                        ]
-                                                        !!":"
-                                                        embed parameter.ParameterType
-                                                    ]
-
-                                                    dd [ Class "fsdocs-param-docs" ] [
-                                                        match parameter.ParameterDocs with
-                                                        | None -> ()
-                                                        | Some d -> p [] [ embed d ]
-                                                    ]
-                                            ]
-
-                                        match m.ReturnInfo.ReturnType with
-                                        | None -> ()
-                                        | Some(_, returnTypeHtml) ->
-                                            dl [ Class "fsdocs-returns" ] [
-                                                dt [] [
-                                                    span [ Class "fsdocs-return-name" ] [
-                                                        !!(if m.Kind <> ApiDocMemberKind.RecordField then
-                                                               "Returns: "
-                                                           else
-                                                               "Field type: ")
-                                                    ]
-                                                    embed returnTypeHtml
-                                                ]
-                                                dd [ Class "fsdocs-return-docs" ] [
-                                                    match m.ReturnInfo.ReturnDocs with
-                                                    | None -> ()
-                                                    | Some r -> p [] [ embed r ]
-                                                ]
-                                            ]
-
-                                        if not m.Comment.Exceptions.IsEmpty then
-                                            //p [] [ !! "Exceptions:" ]
-                                            table [ Class "fsdocs-exception-list" ] [
-                                                for (nm, link, html) in m.Comment.Exceptions do
-                                                    tr [] [
-                                                        td
-                                                            []
-                                                            (match link with
-                                                             | None -> []
-                                                             | Some href -> [ a [ Href href ] [ !!nm ] ])
-                                                        td [] [ embed html ]
-                                                    ]
-                                            ]
-
-                                        for e in m.Comment.Notes do
-                                            h5 [ Class "fsdocs-note-header" ] [ !!"Note" ]
-
-                                            p [ Class "fsdocs-note" ] [ embed e ]
-
-                                        if not m.Comment.SeeAlso.IsEmpty then
-                                            h5 [ Class "fsdocs-seealso-header" ] [ !!"See also" ]
-
-                                            ul [ Class "fsdocs-seealso-list" ] [
-                                                for (nm, link, html) in m.Comment.SeeAlso do
-                                                    li [] [
-                                                        match link with
-                                                        | Some href -> a [ Href href ] [ !!nm ]
-                                                        | None -> embed html
-                                                    ]
-                                            ]
-
-                                        for e in m.Comment.Examples do
-                                            h5 [ Class "fsdocs-example-header" ] [ !!"Example" ]
-
-                                            p [
-                                                yield Class "fsdocs-example"
-                                                match e.Id with
-                                                | None -> ()
-                                                | Some id -> yield Id id
-                                            ] [ embed e ]
-                                    //if m.IsObsolete then
-                                    //    obsoleteMessage m.ObsoleteMessage
-
-                                    //if not (String.IsNullOrEmpty(m.Details.FormatCompiledName)) then
-                                    //    p [] [!!"CompiledName: "; code [] [!!m.Details.FormatCompiledName]]
-                                    ]
-
-                                td [ Class "fsdocs-member-xmldoc" ] [
-                                    if List.isEmpty dtls then
-                                        smry
-                                    elif String.IsNullOrWhiteSpace(m.Comment.Summary.HtmlText) then
-                                        div [ Class "fsdocs-member-xmldoc-column" ] [
-                                            div [ Class "icon-button-row" ] (sourceLink m.SourceLocation)
-                                            yield! dtls
-                                        ]
-                                    else
-                                        details [] ((summary [] [ smry ]) :: dtls)
-                                ]
-                            ]
+                        for group in ApiDocMemberGroup.Group members do
+                            if group.IsOverloadGroup then
+                                yield! renderOverloadGroupRows group
+                            else
+                                for m in group.Members do
+                                    yield renderMemberRow m.Name ("#" + m.Name) m
                     ]
                 ]
+        ]
+
+    let overloadContent (sections: SectionCollector) (info: ApiDocEntityInfo) (group: ApiDocMemberGroup) =
+        let entity = info.Entity
+        let baseName = resolvedOverloadBaseName entity.UrlBaseName group
+        let title = Categorise.overloadGroupTitle entity.Name group
+
+        [
+            sections.Heading(2, baseName, title)
+
+            p [] [
+                a [ Href(entity.Url(root, collectionName, qualify, model.FileExtensions.InUrl)) ] [
+                    !!(sprintf "Back to %s" entity.Name)
+                ]
+            ]
+
+            p [ Class "fsdocs-overload-count" ] [ encode (sprintf "%d overloads" group.Members.Length) ]
+
+            table [ Class "table outer-list fsdocs-member-list" ] [
+                thead [] [
+                    tr [] [
+                        td [ Class "fsdocs-member-list-header" ] [ !!"Overload" ]
+                        td [ Class "fsdocs-member-list-header" ] [ !!"Description"; fsdocsDetailsToggle [] ]
+                    ]
+                ]
+                tbody [] [
+                    for (index, m) in List.indexed group.Members do
+                        let anchor = group.AnchorForIndex index
+                        yield renderMemberRow anchor ("#" + anchor) m
+                ]
+            ]
         ]
 
     let renderEntities (sections: SectionCollector) (entities: ApiDocEntity list) =
@@ -533,6 +649,8 @@ type HtmlRender(model: ApiDocModel, ?menuTemplateFolder: string) =
 
                 match info.ParentModule with
                 | None -> ()
+                // An excluded module has no page, but what is nested in it does
+                | Some parentModule when parentModule.Exclude -> dt [] [ !!("Parent Module: " + parentModule.Name) ]
                 | Some parentModule ->
                     dt [] [
                         !!"Parent Module: "
@@ -605,6 +723,7 @@ type HtmlRender(model: ApiDocModel, ?menuTemplateFolder: string) =
                             li [] [
                                 match link with
                                 | Some href -> a [ Href href ] [ !!nm ]
+                                | None when String.IsNullOrWhiteSpace html.HtmlText -> !!nm
                                 | None -> embed html
                             ]
                     ]
@@ -930,13 +1049,23 @@ type HtmlRender(model: ApiDocModel, ?menuTemplateFolder: string) =
 
     member _.Pages(collectionName: string) : (string * (string option -> Substitutions -> string)) list =
 
-        let getSubstitutons parameters toc (content: HtmlElement) pageContentList pageTitle globalParameters =
+        let getSubstitutons
+            (outFile: string)
+            parameters
+            toc
+            (content: HtmlElement)
+            pageContentList
+            pageTitle
+            globalParameters
+            =
             [|
                 yield! parameters
                 yield (ParamKeys.``fsdocs-content``, content.ToString())
                 yield (ParamKeys.``fsdocs-source``, String.Empty)
                 yield (ParamKeys.``fsdocs-tooltips``, String.Empty)
                 yield (ParamKeys.``fsdocs-page-title``, pageTitle)
+                // An API page has no source file: this is the page itself, which og:url is built from
+                yield (ParamKeys.``fsdocs-source-basename``, Path.ChangeExtension(outFile, null))
                 yield (ParamKeys.``fsdocs-page-content-list``, pageContentList)
                 yield (ParamKeys.``fsdocs-meta-tags``, String.Empty)
                 yield! globalParameters
@@ -952,7 +1081,8 @@ type HtmlRender(model: ApiDocModel, ?menuTemplateFolder: string) =
                 let sections = SectionCollector()
                 let element = content sections
 
-                let substitutions = getSubstitutons parameters toc element sections.Menu pageTitle globalParameters
+                let substitutions =
+                    getSubstitutons outFile parameters toc element sections.Menu pageTitle globalParameters
 
                 SimpleTemplating.RenderWithFileTemplate(substitutions, templateOpt)
 
@@ -1009,6 +1139,30 @@ type HtmlRender(model: ApiDocModel, ?menuTemplateFolder: string) =
                 let outFile = info.Entity.OutputFile(collectionName, model.Qualify, model.FileExtensions.InFile)
 
                 page outFile info.Entity.Substitutions toc content pageTitle
+
+            // One page per overload group, listing every overload in full. The entity page shows
+            // the group as a single entry linking here (see renderOverloadGroupRows).
+            for info in model.EntityInfos do
+                for group in Categorise.overloadGroupsForEntity info.Entity do
+                    let content sections =
+                        div [] (overloadContent sections info group)
+
+                    let pageTitle =
+                        sprintf "%s (%s)" (Categorise.overloadGroupTitle info.Entity.Name group) collectionName
+
+                    let toc = listOfNamespacesNav false (Some info.Namespace)
+
+                    let baseName = resolvedOverloadBaseName info.Entity.UrlBaseName group
+
+                    let outFile =
+                        ApiDocMemberGroup.GetOutputFile(
+                            baseName,
+                            collectionName,
+                            model.Qualify,
+                            model.FileExtensions.InFile
+                        )
+
+                    page outFile info.Entity.Substitutions toc content pageTitle
         ]
 
     member x.Generate(outDir: string, templateOpt, collectionName, globalParameters) =

@@ -43,7 +43,13 @@ module internal TypeFormatter =
         let html = code [] [ html ]
 
         ApiDocHtml(
-            html.ToString().Replace(" ", "").Replace("\n", "").Replace("\r", "").Replace("<ahref", "<a href"),
+            html
+                .ToString()
+                .Replace(" ", "")
+                .Replace("\n", "")
+                .Replace("\r", "")
+                .Replace("<ahref", "<a href")
+                .Replace("<spanclass", "<span class"),
             None
         )
 
@@ -160,9 +166,9 @@ module internal TypeFormatter =
     let formatTyconRefAsHtml (ctx: TypeFormatterParams) (tcref: FSharpEntity) =
         let core = !!tcref.DisplayName.Replace(" ", "&#32;")
 
-        match ctx.TryResolveEntity tcref with
-        | None -> core
-        | Some url -> a [ Href url.ReferenceLink ] [ core ]
+        match ctx.TryResolveEntity tcref |> Option.bind _.TryLink with
+        | Some link -> a [ Href link ] [ core ]
+        | _ -> core
 
     /// Formats a generic type application as HTML, handling both prefix (<c>Foo&lt;'T&gt;</c>)
     /// and postfix (<c>'T list</c>) display styles. Uses precedence to decide when to parenthesize.
@@ -238,7 +244,7 @@ module internal TypeFormatter =
     let formatTypeAsHtml ctx (typ: FSharpType) = formatTypeWithPrecAsHtml ctx 5 typ
 
     /// Resolves an argument name from its optional name and type, generating a placeholder
-    /// name (e.g. <c>arg1</c>) for unnamed arguments.
+    /// name (e.g. <c>arg0</c>, numbered by position across all groups) for unnamed arguments.
     let formatArgNameAndTypePair i (argName, argType) =
         let argName =
             match argName with
@@ -281,28 +287,55 @@ module internal TypeFormatter =
                 formatTypeWithPrecAsHtml ctx 2 argType
             ]
 
+    /// A parameter list longer than this is shown one parameter per line, the width at which a
+    /// signature in a snippet tool tip is laid out over several lines.
+    [<Literal>]
+    let private ParameterListWidth = 80
+
+    /// Formats the names in one argument group as HTML. Each name and the comma after it go in a
+    /// `fsdocs-usage-param` span, so the stylesheet can keep the `?` of an optional parameter with its
+    /// name. A group wider than <see cref="ParameterListWidth"/> is wrapped in a
+    /// `fsdocs-usage-params-wide` span, which the stylesheet shows one parameter per line. The text
+    /// stays the same either way.
+    let private formatParameterNamesAsHtml (argNames: string list) =
+        let last = List.length argNames - 1
+
+        let parameters =
+            argNames
+            |> List.mapi (fun i argName ->
+                span [ Class "fsdocs-usage-param" ] [ !!(if i < last then argName + "," else argName) ])
+            |> List.sepWith !!"&#32;"
+
+        let width = argNames |> List.sumBy (fun argName -> argName.Length + 2)
+
+        if width > ParameterListWidth then
+            span [ Class "fsdocs-usage-params-wide" ] parameters
+        else
+            span [] parameters
+
     /// Formats the full curried argument list for a member or function as HTML,
     /// parenthesising argument groups as appropriate.
     let formatCurriedArgsUsageAsHtml preferNoParens isItemIndexer curriedArgs =
-        let counter =
-            let mutable n = 0
-
-            fun () ->
-                n <- n + 1
-                n
-
+        // Unnamed arguments are numbered by their position across all groups, starting at 0,
+        // so the usage text agrees with the parameter list.
         curriedArgs
-        |> List.map (fun args ->
-            let argTuple = args |> List.map (formatArgNameAndType (counter ()) >> fst)
+        |> List.mapFold
+            (fun offset args ->
+                let argTuple = args |> List.mapi (fun i arg -> formatArgNameAndType (offset + i) arg |> fst)
 
-            match argTuple with
-            | [] -> !!"()"
-            | [ argName ] when argName = "()" -> !!"()"
-            | [ argName ] when preferNoParens -> !!argName
-            | args ->
-                let argText = args |> List.map (!!) |> Html.sepWith ",&#32;"
+                let html =
+                    match argTuple with
+                    | [] -> !!"()"
+                    | [ argName ] when argName = "()" -> !!"()"
+                    | [ argName ] when preferNoParens -> formatParameterNamesAsHtml [ argName ]
+                    | args ->
+                        let argText = formatParameterNamesAsHtml args
 
-                if isItemIndexer then argText else bracketHtml argText)
+                        if isItemIndexer then argText else bracketHtml argText
+
+                html, offset + List.length args)
+            0
+        |> fst
         |> Html.sepWith "&#32;"
 
     /// Formats a delegate signature <c>nm(args -> returnType)</c> as HTML.

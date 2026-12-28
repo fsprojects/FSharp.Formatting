@@ -2,8 +2,45 @@
 
 ## [Unreleased]
 
+### Fixed
+* A heading with inline code, emphasis or a link is listed in the "On this page" menu and in the headings of the search index. It used to be left out of both. [#1401](https://github.com/fsprojects/FSharp.Formatting/pull/1401)
+
+## [23.0.0-alpha.12] - 2026-12-23
+
+### Fixed
+* Tool tips in the code examples of an API page show the type of the identifier under the pointer. Every example on a page numbered its tool tips from `fs1`, so most of them opened the tool tip of the first example, or nothing at all. [#1398](https://github.com/fsprojects/FSharp.Formatting/pull/1398)
+* A type stays in the API docs when one of its attributes has an argument that FSharp.Compiler.Service cannot read, such as `typedefof<_>`. The type used to be left out with a "Could not read comments from entity" warning. [#1398](https://github.com/fsprojects/FSharp.Formatting/pull/1398)
+* The search index no longer lists excluded types, or members that the API pages leave out, which linked to a missing page or anchor. [#1398](https://github.com/fsprojects/FSharp.Formatting/pull/1398)
+* The API docs no longer link to a type that has no page. Its name is plain text instead. [#1398](https://github.com/fsprojects/FSharp.Formatting/pull/1398)
+* A reference that the compiler could not resolve, such as `<exception cref="!:Missing">`, shows its name. It showed the `!:` as well, and an exception linked to a page on learn.microsoft.com that does not exist. [#1398](https://github.com/fsprojects/FSharp.Formatting/pull/1398)
+* The `og:url` of an API page is the URL of that page. It held a literal `{{fsdocs-source-basename}}`. [#1398](https://github.com/fsprojects/FSharp.Formatting/pull/1398)
+* A constructor is named "MyType Constructor" in the search results, not "MyType..ctor". [#1398](https://github.com/fsprojects/FSharp.Formatting/pull/1398)
+
+## [23.0.0-alpha.11] - 2026-12-23
+
+### Added
+* `ApiDocMember.UsageName`, the name of a member as its usage text writes it, without the parameters. `ApiDocMemberDetails` has a matching `usageName` field. [#1397](https://github.com/fsprojects/FSharp.Formatting/pull/1397)
+
 ### Changed
-* Update FCS to 43.13.404 and FSharp.Core to 10.1.404. [#1379](https://github.com/fsprojects/FSharp.Formatting/pull/1379)
+* The tool tip of a member in the API reference no longer opens with "Full Usage", which repeated the text it opens from. It shows the name as the usage text writes it, such as `this.Add`, marks a constructor as one, then shows the parameters and their types, and a member with nothing to add has no tool tip. [#1397](https://github.com/fsprojects/FSharp.Formatting/pull/1397)
+
+### Fixed
+* Each overload in a group on an entity page has its own table row, so its description stays next to its usage text. The descriptions used to be stacked at the top of one shared row. [#1397](https://github.com/fsprojects/FSharp.Formatting/pull/1397)
+* API reference usage text, in the member table, keeps the `?` of an optional parameter with its name, and shows a parameter list longer than 80 characters one parameter per line, the way a snippet tool tip lays out a wide signature. [#1397](https://github.com/fsprojects/FSharp.Formatting/pull/1397)
+* Number unnamed arguments in API doc usage text the same way as in the parameter list, so `Create(arg1, arg1)` is now `Create(arg0, arg1)`. [#1394](https://github.com/fsprojects/FSharp.Formatting/pull/1394)
+* An overload group on an entity page no longer says "(+N other overloads)" below a list that already shows every overload. [#1393](https://github.com/fsprojects/FSharp.Formatting/pull/1393)
+
+## [23.0.0-alpha.10] - 2026-12-21
+
+### Added
+* Overloaded methods and constructors are now grouped into a single entry on the entity page with a dedicated per-group overload page, unique anchors (`#Name`, `#Name-2`, ...), and matching search index links. [#1386](https://github.com/fsprojects/FSharp.Formatting/pull/1386)
+* The documentation has a guide for upgrading from version 22 to 23, see "Upgrading fsdocs". [#1389](https://github.com/fsprojects/FSharp.Formatting/pull/1389)
+
+### Changed
+* Update FCS to 43.14.102 and FSharp.Core to 11.0.102. [#1387](https://github.com/fsprojects/FSharp.Formatting/pull/1387)
+
+### Fixed
+* Restored parameter lists in instance-member usage text (e.g. `this.Add(x, y)` and `this.MultArg(arg1, arg2)`), which had been omitted since #716. [#1386](https://github.com/fsprojects/FSharp.Formatting/pull/1386)
 
 ## [23.0.0-alpha.9] - 2026-11-06
 

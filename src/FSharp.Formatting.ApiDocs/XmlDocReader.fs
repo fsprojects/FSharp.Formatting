@@ -36,7 +36,10 @@ module internal XmlDocReader =
     /// free Markdown text) into an <see cref="T:FSharp.Formatting.ApiDocs.ApiDocComment"/>.
     /// Sections headed with <c>## Returns</c>, <c>## Examples</c>, <c>## Notes</c>, and
     /// <c>## Remarks</c> are mapped to the corresponding ApiDocComment fields.
-    let readMarkdownCommentAsHtml el (doc: LiterateDocument) =
+    let readMarkdownCommentAsHtml (urlMap: CrossReferenceResolver) el (doc: LiterateDocument) =
+        let toHtml paragraphs =
+            Literate.ToHtml(doc.With(paragraphs = paragraphs), prefix = urlMap.NextToolTipPrefix())
+
         let groups = System.Collections.Generic.List<(_ * _)>()
 
         let mutable current = "<default>"
@@ -85,23 +88,23 @@ module internal XmlDocReader =
             (remarks |> List.collect (snd >> List.rev) |> List.tailOrEmpty)
             @ (rest |> List.collect (snd >> List.rev))
 
-        let summary = ApiDocHtml(Literate.ToHtml(doc.With(paragraphs = summary)), None)
+        let summary = ApiDocHtml(toHtml summary, None)
 
         let remarks =
             if remarks.IsEmpty then
                 None
             else
-                Some(ApiDocHtml(Literate.ToHtml(doc.With(paragraphs = remarks)), None))
+                Some(ApiDocHtml(toHtml remarks, None))
         //let exceptions = [ for e in exceptions -> ApiDocHtml(Literate.ToHtml(doc.With(paragraphs=[e]))) ]
-        let notes = [ for e in notes -> ApiDocHtml(Literate.ToHtml(doc.With(paragraphs = e)), None) ]
+        let notes = [ for e in notes -> ApiDocHtml(toHtml e, None) ]
 
-        let examples = [ for e in examples -> ApiDocHtml(Literate.ToHtml(doc.With(paragraphs = e)), None) ]
+        let examples = [ for e in examples -> ApiDocHtml(toHtml e, None) ]
 
         let returns =
             if returns.IsEmpty then
                 None
             else
-                Some(ApiDocHtml(Literate.ToHtml(doc.With(paragraphs = returns)), None))
+                Some(ApiDocHtml(toHtml returns, None))
 
         ApiDocComment(
             xmldoc = Some el,
@@ -147,6 +150,18 @@ module internal XmlDocReader =
                 trimmed
             else
                 $"<pre>%s{trimmed}</pre>"
+
+    /// The cref with the kind of symbol in front. Older FSharp.Core listings leave out the "T:" of a type,
+    /// see https://github.com/dotnet/fsharp/issues/9805
+    let withCrefPrefix (cref: string) =
+        if cref.Contains(":") then cref else "T:" + cref
+
+    /// The name to show for a cref that is not resolved, without the "T:" or "!:" in front.
+    let withoutCrefPrefix (cref: string) =
+        if cref.Length > 2 && cref.[1] = ':' then
+            cref.Substring 2
+        else
+            cref
 
     /// Recursively converts an <see cref="T:System.Xml.Linq.XElement"/> to an HTML string,
     /// resolving <c>&lt;see cref="…"/&gt;</c> references via <paramref name="urlMap"/> and
@@ -198,18 +213,17 @@ module internal XmlDocReader =
                         if System.String.IsNullOrEmpty(cref.Value) || cref.Value.Length < 3 then
                             logger.Warnf "ignoring invalid cref specified in: %A" e
 
-                        // Older FSharp.Core cref listings don't start with "T:", see https://github.com/dotnet/fsharp/issues/9805
-                        let cname = cref.Value
-
-                        let cname = if cname.Contains(":") then cname else "T:" + cname
+                        let cname = withCrefPrefix cref.Value
 
                         match urlMap.ResolveCref cname with
-                        | Some reference ->
-                            html.AppendFormat("<a href=\"{0}\">{1}</a>", reference.ReferenceLink, reference.NiceName)
-                            |> ignore
-                        | _ ->
+                        | Some(CrefReference.External(niceName, link))
+                        | Some(CrefReference.Internal(niceName, link)) ->
+                            html.AppendFormat("<a href=\"{0}\">{1}</a>", link, niceName) |> ignore
+                        | Some(CrefReference.WithoutPage niceName) ->
+                            html.Append(HttpUtility.HtmlEncode niceName) |> ignore
+                        | None ->
                             urlMap.ResolveCref cname |> ignore
-                            let crefAsHtml = HttpUtility.HtmlEncode cref.Value
+                            let crefAsHtml = HttpUtility.HtmlEncode(withoutCrefPrefix cref.Value)
                             html.Append(crefAsHtml) |> ignore
                     else
                         // a keyword such as <see langword="true"/> has nothing to link to,
@@ -230,7 +244,7 @@ module internal XmlDocReader =
                 | "code" ->
                     let code =
                         let code = Literate.ParseMarkdownString("```\n" + elem.Value.TrimEnd('\r', '\n', ' ') + "\n```")
-                        Literate.ToHtml(code, lineNumbers = false)
+                        Literate.ToHtml(code, prefix = urlMap.NextToolTipPrefix(), lineNumbers = false)
 
                     html.Append(code) |> ignore
                 // 'a' is not part of the XML doc standard but is widely used
@@ -359,26 +373,21 @@ module internal XmlDocReader =
                             logger.Warnf "Invalid cref specified in: %A" doc
 
                         else
-                            // FSharp.Core cref listings don't start with "T:", see https://github.com/dotnet/fsharp/issues/9805
-                            let cname = cref.Value
-
-                            let cname =
-                                if cname.StartsWith("T:", StringComparison.Ordinal) then
-                                    cname
-                                else
-                                    "T:" + cname // FSharp.Core exception listings don't start with "T:"
+                            let cname = withCrefPrefix cref.Value
 
                             match urlMap.ResolveCref cname with
                             | Some reference ->
                                 let html = new StringBuilder()
-                                let referenceLinkId = "exception-" + reference.NiceName
-                                rawData.[referenceLinkId] <- reference.ReferenceLink
+                                let referenceLinkId = "exception-" + reference.Name
+
+                                reference.TryLink |> Option.iter (fun link -> rawData.[referenceLinkId] <- link)
+
                                 readXmlElementAsHtml true urlMap cmds html e
-                                reference.NiceName, Some reference.ReferenceLink, ApiDocHtml(html.ToString(), None)
+                                reference.Name, reference.TryLink, ApiDocHtml(html.ToString(), None)
                             | _ ->
                                 let html = new StringBuilder()
                                 readXmlElementAsHtml true urlMap cmds html e
-                                cname, None, ApiDocHtml(html.ToString(), None)
+                                withoutCrefPrefix cname, None, ApiDocHtml(html.ToString(), None)
             ]
 
         let seeAlso =
@@ -394,19 +403,17 @@ module internal XmlDocReader =
                         if String.IsNullOrEmpty(cref.Value) || cref.Value.Length < 3 then
                             printfn "Warning: Invalid cref specified in: %A" doc
                         else
-                            // Older FSharp.Core cref listings don't start with "T:", see https://github.com/dotnet/fsharp/issues/9805
-                            let cname = cref.Value
-                            let cname = if cname.Contains(":") then cname else "T:" + cname
+                            let cname = withCrefPrefix cref.Value
 
                             match urlMap.ResolveCref cname with
                             | Some reference ->
                                 let html = new StringBuilder()
                                 readXmlElementAsHtml true urlMap cmds html e
-                                reference.NiceName, Some reference.ReferenceLink, ApiDocHtml(html.ToString(), None)
+                                reference.Name, reference.TryLink, ApiDocHtml(html.ToString(), None)
                             | _ ->
                                 let html = new StringBuilder()
                                 readXmlElementAsHtml true urlMap cmds html e
-                                cname, None, ApiDocHtml(html.ToString(), None)
+                                withoutCrefPrefix cname, None, ApiDocHtml(html.ToString(), None)
                     else
                         // no cref: render the element's own content (e.g. <seealso href="...">text</seealso>)
                         let html = new StringBuilder()

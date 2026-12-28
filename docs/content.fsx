@@ -147,7 +147,7 @@ See [Styling](styling.html) for information about template parameters and stylin
 | `fsdocs-page-title`           | First h1 heading in literate file. Generated for API docs     |
 | `fsdocs-source`               | Original literate script or markdown source                   |
 | `fsdocs-source-filename`      | Name of original input source, relative to the `docs` root           |
-| `fsdocs-source-basename`      | Name of original input source, excluding its extensions, relative to the `docs` root  |
+| `fsdocs-source-basename`      | Name of original input source, excluding its extensions, relative to the `docs` root. For an API page, the path of the page itself, such as `reference/fslib-class` |
 | `fsdocs-tooltips`             | Generated hidden div elements for tooltips                    |
 | `fsdocs-watch-script`         | The websocket script used in watch mode to trigger hot reload |
 | `fsdocs-previous-page-link`   | A relative link to the previous page based on the frontmatter index data |

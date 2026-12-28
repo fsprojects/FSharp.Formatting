@@ -240,18 +240,13 @@ module internal Content =
     let makeCrefResolver (model: ApiDocModel) (pageRoot: string) (s: string) =
         if s.StartsWith("cref:", StringComparison.Ordinal) then
             match model.Resolver.ResolveCref s.[5..] with
+            | Some(CrefReference.Internal(name, link)) when link.StartsWith(model.Root, StringComparison.Ordinal) ->
+                Some(name, pageRoot + link.Substring(model.Root.Length))
+            | Some(CrefReference.Internal(name, link))
+            | Some(CrefReference.External(name, link)) -> Some(name, link)
+            // An empty link shows the name only
+            | Some(CrefReference.WithoutPage name) -> Some(name, "")
             | None -> None
-            | Some cref ->
-                let link =
-                    if
-                        cref.IsInternal
-                        && cref.ReferenceLink.StartsWith(model.Root, StringComparison.Ordinal)
-                    then
-                        pageRoot + cref.ReferenceLink.Substring(model.Root.Length)
-                    else
-                        cref.ReferenceLink
-
-                Some(cref.NiceName, link)
         else
             None
 

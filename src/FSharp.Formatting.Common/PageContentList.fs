@@ -22,7 +22,16 @@ let EmptyContent = "<div class=\"empty\"></div>"
 /// The keyframes, the reading line and the colours live in fsdocs-default.css.
 
 // Compiled once at module load; reused across all pages.
-let private headingLinkRegex = Regex("<h(\\d)><a [^>]*href=\"([^\"]+)\">([^<]+)</a></h\\d>", RegexOptions.Compiled)
+// A generated anchor may wrap markup (inline code, emphasis, links), so it is matched up to the end of
+// its own heading. Any other link has to contain plain text only.
+let private headingLinkRegex =
+    Regex(
+        "<h(?<level>\\d)><a (?:name=\"[^\"]*\" class=\"anchor\" href=\"(?<href>[^\"]+)\">(?<text>(?:(?!</h\\d>).)*)|[^>]*href=\"(?<href>[^\"]+)\">(?<text>[^<]+))</a></h\\k<level>>",
+        RegexOptions.Compiled ||| RegexOptions.Singleline
+    )
+
+// A bare "<", as in "a < b" or "<|", is text: a tag has a letter, "/" or "!" after it.
+let private tagRegex = Regex("<[/!a-zA-Z][^>]*>", RegexOptions.Compiled)
 
 let private timelineName (index: int) = $"--fsdocs-heading-%i{index}"
 
@@ -74,12 +83,18 @@ let mkPageContentMenu (html: string) =
     let headings = ResizeArray()
 
     let annotateHeading (matchItem: Match) =
-        let level = int matchItem.Groups.[1].Value
-        let href = matchItem.Groups.[2].Value
-        let linkText = matchItem.Groups.[3].Value
-        headings.Add((level, href, linkText))
-        // "<hN>" is 4 characters, the rest of the match is kept as is.
-        $"""<h%i{level} data-fsdocs-heading="%i{headings.Count}">%s{matchItem.Value.Substring(4)}"""
+        let level = int matchItem.Groups.["level"].Value
+        let href = matchItem.Groups.["href"].Value
+
+        let linkText = tagRegex.Replace(matchItem.Groups.["text"].Value, "")
+
+        // A heading without text, such as one that holds only an image, has nothing to list.
+        if System.String.IsNullOrWhiteSpace linkText then
+            matchItem.Value
+        else
+            headings.Add((level, href, linkText))
+            // "<hN>" is 4 characters, the rest of the match is kept as is.
+            $"""<h%i{level} data-fsdocs-heading="%i{headings.Count}">%s{matchItem.Value.Substring(4)}"""
 
     let annotatedHtml = headingLinkRegex.Replace(html, annotateHeading)
 
