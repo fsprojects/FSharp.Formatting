@@ -86,3 +86,47 @@ let ``A page without headings is left untouched`` () =
     texts |> should be Empty
     menu |> should equal PageContentList.EmptyContent
     annotated |> should equal "<p>no headings</p>"
+
+[<Test>]
+let ``A heading with inline formatting is listed by its text`` () =
+    let formatted =
+        """<h2><a name="Using-function" class="anchor" href="#Using-function">Using <code>List&lt;'T&gt;</code> <em>and</em> <a href="x.html">friends</a></a></h2>"""
+
+    let texts, menu, annotated = PageContentList.mkPageContentMenu (formatted + html)
+
+    texts |> should equal [ "Using List&lt;'T&gt; and friends"; "First"; "Second" ]
+
+    menu |> should contain """<a href="#Using-function">"""
+    menu |> should contain "Using List&lt;'T&gt; and friends"
+
+    annotated
+    |> should contain """<h2 data-fsdocs-heading="1"><a name="Using-function" """
+
+[<Test>]
+let ``A heading without text is not listed`` () =
+    let imageOnly = """<h2><a name="Logo" class="anchor" href="#Logo"><img src="logo.png" alt="Logo" /></a></h2>"""
+
+    let texts, menu, annotated = PageContentList.mkPageContentMenu (imageOnly + html)
+
+    texts |> should equal [ "First"; "Second" ]
+    menu |> should not' (contain "#Logo")
+    annotated |> should startWith imageOnly
+
+[<Test>]
+let ``Angle brackets that are not a tag stay in the heading text`` () =
+    let operators =
+        """<h2><a name="Operators" class="anchor" href="#Operators">The <| and |> <em>operators</em></a></h2>"""
+
+    let texts, _, _ = PageContentList.mkPageContentMenu operators
+
+    texts |> should equal [ "The <| and |> operators" ]
+
+[<Test>]
+let ``Without a generated anchor only a heading that is one plain link is listed`` () =
+    let severalLinks = """<h2><a href="a.html">A</a> and <a href="b.html">B</a></h2>"""
+    let singleLink = """<h2><a href="c.html">C</a></h2>"""
+
+    let texts, _, annotated = PageContentList.mkPageContentMenu (severalLinks + singleLink)
+
+    texts |> should equal [ "C" ]
+    annotated |> should startWith severalLinks
