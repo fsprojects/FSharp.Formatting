@@ -12,6 +12,33 @@ module internal LlmsTxt =
     let private whitespaceRunRegex =
         System.Text.RegularExpressions.Regex(@"\s+", System.Text.RegularExpressions.RegexOptions.Compiled)
 
+    // The type tooltips of highlighted code blocks; they hold no nested <div>.
+    let private tooltipRegex =
+        System.Text.RegularExpressions.Regex(
+            @"<div popover class=""fsdocs-tip""[^>]*>.*?</div>",
+            System.Text.RegularExpressions.RegexOptions.Compiled
+            ||| System.Text.RegularExpressions.RegexOptions.Singleline
+        )
+
+    let private blockEndRegex =
+        System.Text.RegularExpressions.Regex(
+            @"</(p|li|ul|ol|pre|div)>|<br\s*/?>",
+            System.Text.RegularExpressions.RegexOptions.Compiled
+        )
+
+    // Only known tag names: plain-text summaries are not encoded and may contain e.g. List<int>.
+    let private htmlTagRegex =
+        System.Text.RegularExpressions.Regex(
+            @"</?(a|p|ul|ol|li|br|em|strong|code|pre|span|div)(\s[^<>]*)?/?>",
+            System.Text.RegularExpressions.RegexOptions.Compiled
+        )
+
+    /// Remove the HTML markup of an API doc comment. Must run before decoding entities.
+    let private stripHtml (s: string) =
+        let s = tooltipRegex.Replace(s, "")
+        let s = blockEndRegex.Replace(s, (fun m -> m.Value + "\n"))
+        htmlTagRegex.Replace(s, "")
+
     /// Decode HTML entities (e.g. &quot; → ", &gt; → >) in a string.
     let private decodeHtml (s: string) = System.Net.WebUtility.HtmlDecode(s)
 
@@ -65,7 +92,14 @@ module internal LlmsTxt =
                     sb.Append(sprintf "### [%s](%s)\n\n" title uri) |> ignore
 
                     if not (System.String.IsNullOrWhiteSpace(e.content)) then
-                        sb.Append(cleanContent e.content) |> ignore
+                        // API entries hold rendered HTML, doc pages hold their source text
+                        let content =
+                            if e.``type`` = "apiDocs" then
+                                stripHtml e.content
+                            else
+                                e.content
+
+                        sb.Append(cleanContent content) |> ignore
                         sb.Append("\n\n") |> ignore
                 else
                     sb.Append(sprintf "- [%s](%s)\n" title uri) |> ignore

@@ -717,6 +717,24 @@ let ``LlmsTxt llms-full.txt decodes HTML entities in content`` () =
     llmsFullTxt |> shouldNotContainText "&quot;"
 
 [<Test>]
+let ``LlmsTxt llms-full.txt strips HTML markup from API doc content`` () =
+    let content =
+        "<p class='fsdocs-para'>Gets a <code>List&lt;int&gt;</code></p><p class='fsdocs-para'>See <a href=\"x.html\">Other</a></p><div popover class=\"fsdocs-tip\" id=\"fs1\">val hidden: int</div> Result<unit>"
+
+    let entries = [| makeEntry "apiDocs" "MyType" "https://example.com/reference/mytype" content |]
+
+    let _, llmsFullTxt = LlmsTxt.buildContent "MyProject" entries false false
+    llmsFullTxt |> shouldContainText "Gets a List<int>\nSee Other\n Result<unit>"
+    llmsFullTxt |> shouldNotContainText "val hidden"
+
+[<Test>]
+let ``LlmsTxt llms-full.txt keeps HTML written in documentation pages`` () =
+    let entries = [| makeEntry "content" "Guide" "https://example.com/docs/guide" "<p>Hello</p>" |]
+
+    let _, llmsFullTxt = LlmsTxt.buildContent "MyProject" entries false false
+    llmsFullTxt |> shouldContainText "<p>Hello</p>"
+
+[<Test>]
 let ``LlmsTxt llms-full.txt strips eval warning lines from content`` () =
     let content = "Some text\nWarning: Output, it-value and value references require --eval\nMore text"
 
