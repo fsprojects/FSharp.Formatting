@@ -15,24 +15,24 @@
   "fixes": [],
   "checks": [
     {
-      "area": "repo_assist_prs",
-      "checked_at": "2026-12-27",
-      "result": "#1401: added release note link. No check runs on the PR; local dotnet fails at start (NuGet-Migrations mutex, /run/user/1001 missing).",
-      "follow_up": "Maintainer needs to trigger CI on #1401"
-    },
-    {
       "area": "performance",
       "checked_at": "2026-12-27",
       "result": "No change: cannot build or benchmark in this sandbox; static scan showed no clear measurable win.",
       "follow_up": null
+    },
+    {
+      "area": "repo_assist_prs",
+      "checked_at": "2026-12-29",
+      "result": "Draft PR strips generated HTML from llms-full.txt API content; untested (dotnet CLI fails at start).",
+      "follow_up": "Check CI and review feedback"
     }
   ],
   "completed_actions": [],
   "priorities": [
     {
       "task": 6,
-      "item": "Check CI and review feedback on #1401",
-      "note": "Untested; CI had not run on 2026-12-27."
+      "item": "Check CI and review on branch repo-assist/fix-llms-full-html-2026-12-29",
+      "note": "Untested; Fantomas not run."
     }
   ]
 }
