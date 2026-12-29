@@ -717,6 +717,95 @@ let ``LlmsTxt llms-full.txt decodes HTML entities in content`` () =
     llmsFullTxt |> shouldNotContainText "&quot;"
 
 [<Test>]
+let ``LlmsTxt llms-full.txt strips HTML markup from API doc content`` () =
+    let content =
+        "<p class='fsdocs-para'>Gets a <code>List&lt;int&gt;</code></p><p class='fsdocs-para'>See <a href=\"x.html\">Other</a></p><div popover class=\"fsdocs-tip\" id=\"fs1\">val hidden: int</div> Result<unit>"
+
+    let entries = [| makeEntry "apiDocs" "MyType" "https://example.com/reference/mytype" content |]
+
+    let _, llmsFullTxt = LlmsTxt.buildContent "MyProject" entries false false
+    llmsFullTxt |> shouldContainText "Gets a List<int>\nSee Other\n Result<unit>"
+    llmsFullTxt |> shouldNotContainText "val hidden"
+
+[<Test>]
+let ``LlmsTxt llms-full.txt strips the HTML of a rendered Markdown comment`` () =
+    let markdown =
+        """Adds **two** numbers.
+
+### Details
+
+> A quoted note
+
+| Input | Output |
+|-------|--------|
+| one   | two    |
+
+![logo](logo.png)
+
+---
+
+```fsharp
+let f x =
+    List.map id [ x ]
+```
+"""
+
+    let html = Literate.ToHtml(Literate.ParseMarkdownString(markdown), prefix = "fs")
+    // The markup this test is about has to be in the input
+    html |> shouldContainText "fsdocs-snippet-lines"
+    html |> shouldContainText "<div popover class=\"fsdocs-tip\""
+    html |> shouldContainText "<table>"
+
+    let entries = [| makeEntry "apiDocs" "add" "https://example.com/reference/m#add" html |]
+
+    let _, llmsFullTxt = LlmsTxt.buildContent "MyProject" entries false false
+    let lines = llmsFullTxt.Split('\n') |> Array.map (fun line -> line.Trim())
+    let content = lines |> Array.filter (fun line -> line <> "") |> Array.skip 3
+
+    content
+    |> shouldEqual
+        [|
+            "Adds two numbers."
+            "Details"
+            "A quoted note"
+            "Input | Output"
+            "one | two"
+            "let f x ="
+            "List.map id [ x ]"
+        |]
+
+    // The rows of a table are consecutive lines, and code keeps its indentation (checked untrimmed)
+    llmsFullTxt |> shouldContainText "Input | Output\none | two\n"
+    llmsFullTxt |> shouldContainText "let f x =\n    List.map id [ x ]"
+
+[<Test>]
+let ``LlmsTxt llms-full.txt strips the items of an XML doc list`` () =
+    let content =
+        "<ul><listheader><term>Name</term><description>Meaning</description></listheader><li><description>one</description></li><li><term>key</term><description>two</description></li></ul>"
+
+    let entries = [| makeEntry "apiDocs" "MyType" "https://example.com/reference/mytype" content |]
+
+    let _, llmsFullTxt = LlmsTxt.buildContent "MyProject" entries false false
+    llmsFullTxt |> shouldContainText "Name: Meaning\none\nkey: two"
+
+[<TestCase("A value<p class='fsdocs-para'>Throws.</p>", "A value\nThrows.")>]
+[<TestCase("Options:<ul><li>First</li></ul>", "Options:\nFirst")>]
+[<TestCase("Example:<div class=\"fsdocs-snippet\"><pre class=\"fssnip highlighted\"><code lang=\"fsharp\">let a = 1</code></pre></div>",
+           "Example:\nlet a = 1")>]
+let ``LlmsTxt llms-full.txt starts a block on a new line`` (content: string, expected: string) =
+    let entries = [| makeEntry "apiDocs" "MyType" "https://example.com/reference/mytype" content |]
+
+    let _, llmsFullTxt = LlmsTxt.buildContent "MyProject" entries false false
+    llmsFullTxt |> shouldContainText expected
+
+[<Test>]
+let ``LlmsTxt llms-full.txt keeps HTML written in documentation pages`` () =
+    let entries = [| makeEntry "content" "Guide" "https://example.com/docs/guide" "<p>Hello</p>" |]
+
+    let _, llmsFullTxt = LlmsTxt.buildContent "MyProject" entries false false
+    llmsFullTxt |> shouldContainText "<p>Hello</p>"
+
+[<Test>]
 let ``LlmsTxt llms-full.txt strips eval warning lines from content`` () =
     let content = "Some text\nWarning: Output, it-value and value references require --eval\nMore text"
 
@@ -772,6 +861,16 @@ let ``LlmsTxt normalises multi-line titles to single-line`` () =
     |> shouldContainText "### [Fantomas](https://example.com/docs/index.html)"
 
     llmsTxt |> shouldNotContainText "Fantomas\n"
+
+[<TestCase("content")>]
+[<TestCase("apiDocs")>]
+let ``LlmsTxt llms-full.txt uses LF line endings`` (entryType: string) =
+    let entries =
+        [| makeEntry entryType "Page" "https://example.com/page" "First\r\n\r\n\r\n\r\nSecond\r\nThird\rFourth" |]
+
+    let _, llmsFullTxt = LlmsTxt.buildContent "MyProject" entries false false
+    llmsFullTxt |> shouldContainText "First\n\nSecond\nThird\nFourth"
+    llmsFullTxt |> shouldNotContainText "\r"
 
 [<Test>]
 let ``LlmsTxt collapses excessive blank lines in content`` () =

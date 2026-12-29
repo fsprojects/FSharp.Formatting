@@ -3,6 +3,8 @@
 ## [Unreleased]
 
 ### Fixed
+* `llms-full.txt` no longer contains the generated HTML markup and code tooltips of API reference comments. [#1402](https://github.com/fsprojects/FSharp.Formatting/pull/1402)
+* `llms-full.txt` has LF line endings on every platform. On Windows it could have mixed line endings and extra blank lines. [#1402](https://github.com/fsprojects/FSharp.Formatting/pull/1402)
 * A heading with inline code, emphasis or a link is listed in the "On this page" menu and in the headings of the search index. It used to be left out of both. [#1401](https://github.com/fsprojects/FSharp.Formatting/pull/1401)
 
 ## [23.0.0-alpha.12] - 2026-12-23
