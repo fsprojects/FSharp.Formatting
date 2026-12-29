@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [23.0.0-rc.1] - 2026-12-29
 
 ### Fixed
 * `llms-full.txt` no longer contains the generated HTML markup and code tooltips of API reference comments. [#1402](https://github.com/fsprojects/FSharp.Formatting/pull/1402)

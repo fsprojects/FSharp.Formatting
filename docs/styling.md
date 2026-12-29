@@ -202,13 +202,10 @@ and `{{fsdocs-menu-item-id}}`, respectively.
 
 Both menu templates also get the substitutions of the page they are rendered into, `{{root}}` among them, so a
 menu can link anywhere on the site and not only where fsdocs hands it a link. `{{root}}` is relative to the page
-being rendered, so `{{root}}reference/index.html` resolves from every depth:
+being rendered, so `{{root}}reference/index.html` resolves from every depth. To put a link to the index of all
+namespaces above the items of a section, add this line to `_menu_template.html`, before `{{fsdocs-menu-items}}`:
 
-```html
-<li class="nav-header">{{fsdocs-menu-header-content}}</li>
-<li class="nav-item"><a href="{{root}}reference/index.html">All Namespaces</a></li>
-{{fsdocs-menu-items}}
-```
+`<li class="nav-item"><a href="{{root}}reference/index.html">All Namespaces</a></li>`
 
 A key that a menu template defines for itself always wins over a site-wide one of the same name.
 
@@ -226,9 +223,7 @@ namespaces:
 A templated header is a label, and a template cannot single out one section, so putting that link back is a job for
 a few lines of script. Give the header its id and its root, both of which the template already has:
 
-```html
-<li class="nav-header" id="{{fsdocs-menu-header-id}}" data-root="{{root}}">{{fsdocs-menu-header-content}}</li>
-```
+`<li class="nav-header" id="{{fsdocs-menu-header-id}}" data-root="{{root}}">{{fsdocs-menu-header-content}}</li>`
 
 and turn the text of that one header into a link, the way the built-in menu does:
 
