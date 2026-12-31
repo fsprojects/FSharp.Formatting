@@ -21,18 +21,18 @@
       "follow_up": null
     },
     {
-      "area": "repo_assist_prs",
-      "checked_at": "2026-12-29",
-      "result": "Draft PR strips generated HTML from llms-full.txt API content; untested (dotnet CLI fails at start).",
-      "follow_up": "Check CI and review feedback"
+      "area": "dependencies",
+      "checked_at": "2026-12-31",
+      "result": "Draft PR fixes dependabot ignore pattern for gh-aw-actions/setup.",
+      "follow_up": "After merge, #1400 can be closed"
+    },
+    {
+      "area": "docs",
+      "checked_at": "2026-12-31",
+      "result": "Draft PR fixes literate.html link in zero-to-hero.md; no other broken relative page link found.",
+      "follow_up": null
     }
   ],
   "completed_actions": [],
-  "priorities": [
-    {
-      "task": 6,
-      "item": "Check CI and review on branch repo-assist/fix-llms-full-html-2026-12-29",
-      "note": "Untested; Fantomas not run."
-    }
-  ]
+  "priorities": []
 }
