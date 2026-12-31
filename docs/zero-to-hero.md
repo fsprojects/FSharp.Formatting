@@ -202,7 +202,7 @@ Here are some next steps you could consider:
 
 ### Use fsx file in your documentation
 
-Create documentation using [Literate Scripts](../literate.html). A typical flow here is that you load your locate project binary into a script and create examples using the latest code:
+Create documentation using [Literate Scripts](literate.html). A typical flow here is that you load your locate project binary into a script and create examples using the latest code:
 
 ```fsharp
 #r "../src/Project1/bin/Debug/net6.0/Project1.dll"
