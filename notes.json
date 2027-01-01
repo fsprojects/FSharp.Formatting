@@ -22,14 +22,14 @@
     },
     {
       "area": "dependencies",
-      "checked_at": "2026-12-31",
-      "result": "Draft PR fixes dependabot ignore pattern for gh-aw-actions/setup.",
-      "follow_up": "After merge, #1400 can be closed"
+      "checked_at": "2027-01-01",
+      "result": "Drafts open: #1405 (dependabot ignore), PR dropping id-token from pull-requests.yml. dotnet restore fails in sandbox.",
+      "follow_up": "After merge, #1407 can be closed"
     },
     {
       "area": "docs",
       "checked_at": "2026-12-31",
-      "result": "Draft PR fixes literate.html link in zero-to-hero.md; no other broken relative page link found.",
+      "result": "#1404 (literate.html link fix) merged; no other broken relative page link found.",
       "follow_up": null
     }
   ],
